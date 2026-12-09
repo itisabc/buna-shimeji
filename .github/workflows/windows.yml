@@ -1,0 +1,41 @@
+name: Windows parity
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            cpu: x64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            cpu: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CPU: ${{ matrix.cpu }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native Rust
+        run: rustup toolchain install stable-$env:TARGET --profile minimal
+      - name: Run the same tests on each CPU
+        run: cargo +stable-$env:TARGET test --locked --release --target $env:TARGET
+      - name: Build and package
+        shell: powershell
+        run: |
+          $env:RUSTUP_TOOLCHAIN = "stable-$env:TARGET"
+          ./scripts/package.ps1 -Architecture $env:CPU
+      - name: Exercise the released executable in a clean directory
+        run: |
+          $zip = (Get-ChildItem target/package/*.zip -ErrorAction Stop).FullName
+          $out = Join-Path $env:RUNNER_TEMP 'shimeji-unpacked'
+          Expand-Archive -LiteralPath $zip -DestinationPath $out
+          $exe = (Get-ChildItem $out -Recurse -Filter shimeji.exe).FullName
+          ./scripts/smoke-windows.ps1 -ExePath $exe

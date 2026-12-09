@@ -134,12 +134,16 @@ cargo run --release     # 実行（exe と同じ場所に conf/ と img/ が必�
 cargo test              # 単体テスト
 ```
 
-現状: 主要挙動の実装は完了（`cargo test` 632/632 PASS、2026-09-23）。
+Windows Arm64 版の ZIP は `.\scripts\package.ps1 -Architecture arm64` で作成します。
+必要なビルドツールと検証手順は[配布とリリース](doc/releasing.md)を参照してください。
+
 実装済み機能の一覧は [`doc/feature-status.md`](doc/feature-status.md) を参照してください。
 
 ## 対応環境・既知の制限
 
 - **対応 OS: Windows のみ**（Win32 API・windows-rs による直描きに依存）。macOS / Linux は非対応です。
+- `win64` は従来の x64 版、`win-arm64` は Windows on Arm 用のネイティブビルドです。
+  Arm64 上での動作確認状況は[機能対応表](doc/feature-status.md#5-対応環境既知の制限)を参照してください。
 - **長時間の連続起動は未検証**です（数時間〜日単位の連続稼働テストは未実施）。
 
 ## ライセンス

@@ -194,6 +194,74 @@ impl OsSource for FakeSource {
 
 type EnvHandle = Rc<RefCell<FakeState>>;
 
+/// 同梱 XML・画像、同じ画面、同じ入力での x64 配布版の軌跡を CPU 間で照合する。
+#[test]
+fn bundled_mascot_replays_x64_walk_drag_throw_and_pause() {
+    use shimeji::app::reload::load_materials;
+    use shimeji::mascot::{action::factory::XmlBehaviorFactory, rng::JavaRandom};
+    use std::fmt::Write;
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let set = load_materials(&root.join("conf"), &root.join("img"), &HashMap::new())
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == "Shimeji")
+        .unwrap();
+    let area = rect(0, 0, 800, 600);
+    let (mut env, desktop) = env_with_monitors(vec![(area, area)]);
+    env.set_rng(Box::new(JavaRandom::new(42)));
+    let factory = XmlBehaviorFactory::from_sets([(set.name, set.actions)]);
+    let mut manager = Manager::new(
+        env,
+        set.table,
+        Box::new(factory),
+        Box::new(JavaRandom::new(42)),
+    );
+    manager.set_image_set_resolver(move |_| Some(set.image_set.clone()));
+    manager
+        .environment_view()
+        .queue_spawn("Shimeji", (320, 600), false, "WalkAlongWorkAreaFloor");
+
+    let start = Instant::now();
+    let mut trace = String::new();
+    let mut hand = (320, 590);
+    for tick in 0..24 {
+        match tick {
+            6 => manager.mouse_pressed_at(0, hand).unwrap(),
+            7..=11 => {
+                hand = (hand.0 + 6, hand.1 - 14);
+                manager.set_cursor_position_at(0, Some(hand));
+            }
+            12 => manager.mouse_released_at(0, hand).unwrap(),
+            16 | 19 => manager.toggle_pause_all(),
+            _ => {}
+        }
+        desktop.borrow_mut().cursor = Some(hand);
+        manager.tick(start + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS));
+        assert_eq!(manager.count(), 1);
+        manager.apply_all(|m| {
+            let (x, y) = m.anchor();
+            let image = m.image().unwrap();
+            writeln!(
+                trace,
+                "{tick} {} {x},{y} {} {}",
+                m.behavior_name().unwrap(),
+                m.look_right(),
+                image.image_ref
+            )
+            .unwrap();
+        });
+    }
+    assert_eq!(
+        trace.trim_end(),
+        include_str!("data/x64-mascot-trace.txt")
+            .trim_end()
+            .replace("\r\n", "\n"),
+        "\n{trace}"
+    );
+}
+
 /// モニタ構成つき Environment（handle も返す・tick 間に状態差し替え可能）。
 fn env_with_monitors(
     monitors: Vec<(shimeji::mascot::Rect, shimeji::mascot::Rect)>,

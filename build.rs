@@ -50,7 +50,7 @@ fn embed_icon() {
 /// `rc.exe` を探す。見つからなければ `None`。
 ///
 /// ① PATH 上の `rc.exe`
-/// ② Windows SDK（`Windows Kits\10\bin\<version>\x64\rc.exe`）のうち最高バージョン
+/// ② Windows SDK のビルドホスト用 `rc.exe` のうち最高バージョン
 #[cfg(windows)]
 fn find_rc_exe() -> Option<std::path::PathBuf> {
     find_rc_in_path().or_else(find_rc_in_windows_kits)
@@ -66,9 +66,14 @@ fn find_rc_in_path() -> Option<std::path::PathBuf> {
 }
 
 /// `%ProgramFiles(x86)%` / `%ProgramFiles%` 配下の Windows SDK を探索し、
-/// バージョンディレクトリが最も新しい `x64\rc.exe` を返す。
+/// バージョンディレクトリが最も新しいホスト用 `rc.exe` を返す。
 #[cfg(windows)]
 fn find_rc_in_windows_kits() -> Option<std::path::PathBuf> {
+    let host_bin = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
     let mut best: Option<(Vec<u64>, std::path::PathBuf)> = None;
     for var in ["ProgramFiles(x86)", "ProgramFiles"] {
         let Some(base) = std::env::var_os(var) else {
@@ -82,7 +87,7 @@ fn find_rc_in_windows_kits() -> Option<std::path::PathBuf> {
             continue;
         };
         for entry in entries.flatten() {
-            let rc = entry.path().join("x64").join("rc.exe");
+            let rc = entry.path().join(host_bin).join("rc.exe");
             if !rc.is_file() {
                 continue;
             }

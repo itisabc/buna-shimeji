@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Build and package buna-shimeji into a distributable win64 zip.
+    Build and package buna-shimeji for Windows x64 or Arm64.
 
 .DESCRIPTION
     Automates the manual steps documented in doc/releasing.md (§1 構成 / §3 パッケージ).
@@ -18,6 +18,9 @@
 .PARAMETER OutputDir
     出力先ディレクトリ。省略時は <repo>/target/package。相対指定はリポジトリルート基準。
 
+.PARAMETER Architecture
+    指定時は対応する MSVC ターゲットをビルドする。省略時は従来どおり target/release を使う。
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 .EXAMPLE
@@ -32,7 +35,10 @@ param(
     [switch]$SkipBuild,
 
     [Parameter()]
-    [string]$OutputDir
+    [string]$OutputDir,
+
+    [ValidateSet('x64', 'arm64')]
+    [string]$Architecture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,7 +62,14 @@ elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
 $OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
 
 $CargoToml       = Join-Path $RepoRoot 'Cargo.toml'
-$ExePath         = Join-Path $RepoRoot 'target\release\shimeji.exe'
+$BuildArgs       = @('build', '--release', '--locked', '--bin', 'shimeji')
+$TargetDir       = Join-Path $RepoRoot 'target'
+if ($Architecture) {
+    $triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
+    $BuildArgs += @('--target', $triple)
+    $TargetDir = Join-Path $TargetDir $triple
+}
+$ExePath         = Join-Path $TargetDir 'release\shimeji.exe'
 $ConfSrc         = Join-Path $RepoRoot 'conf'
 $ImgSrc          = Join-Path $RepoRoot 'img'
 $ReadmeSrc       = Join-Path $RepoRoot 'README.md'
@@ -84,10 +97,10 @@ Write-Host "Packaging buna-shimeji v$Version"
 
 # --- ビルド -----------------------------------------------------------------
 if (-not $SkipBuild) {
-    Write-Host "Building release binary (cargo build --release)..."
+    Write-Host "Building release binary (cargo $BuildArgs)..."
     Push-Location -LiteralPath $RepoRoot
     try {
-        & cargo build --release
+        & cargo @BuildArgs
         if ($LASTEXITCODE -ne 0) {
             Fail "cargo build --release failed with exit code $LASTEXITCODE"
         }
@@ -102,7 +115,26 @@ if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
 }
 
 # --- ステージ準備 -----------------------------------------------------------
-$StageName = "buna-shimeji-v$Version-win64"
+$reader = [IO.BinaryReader]::new([IO.File]::OpenRead($ExePath))
+try {
+    if ($reader.ReadUInt16() -ne 0x5a4d) { Fail "Not a Windows executable: $ExePath" }
+    $reader.BaseStream.Position = 0x3c
+    $reader.BaseStream.Position = $reader.ReadUInt32()
+    if ($reader.ReadUInt32() -ne 0x4550) { Fail "Invalid PE signature: $ExePath" }
+    $machine = $reader.ReadUInt16()
+} finally {
+    $reader.Dispose()
+}
+$actual = switch ($machine) {
+    0x8664 { 'x64' }
+    0xaa64 { 'arm64' }
+    default { Fail ('Unsupported PE machine 0x{0:X4}: {1}' -f $machine, $ExePath) }
+}
+if ($Architecture -and $actual -ne $Architecture) {
+    Fail "Expected $Architecture but found $actual in $ExePath"
+}
+$suffix = @{ x64 = 'win64'; arm64 = 'win-arm64' }[$actual]
+$StageName = "buna-shimeji-v$Version-$suffix"
 $StageDir  = Join-Path $OutputDir $StageName
 $ZipPath   = Join-Path $OutputDir "$StageName.zip"
 

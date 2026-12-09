@@ -1,0 +1,106 @@
+#Requires -Version 5.1
+param([Parameter(Mandatory)][string]$ExePath)
+$ErrorActionPreference = 'Stop'
+
+# Observe only windows owned by the test process. No global mouse or keyboard input.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShimejiSmoke {
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    public struct Point { public int X, Y; }
+    delegate bool Callback(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point pt);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point pt, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(
+        IntPtr hwnd, System.Text.StringBuilder name, int max);
+
+    public static IntPtr Find(uint pid, bool menu) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h, IntPtr unused) {
+            uint owner;
+            GetWindowThreadProcessId(h, out owner);
+            if (owner != pid || !IsWindowVisible(h)) return true;
+            if (menu) {
+                var name = new System.Text.StringBuilder(64);
+                GetClassNameW(h, name, name.Capacity);
+                if (name.ToString() != "#32768") return true;
+            } else {
+                const int LayeredToolWindow = 0x80000 | 0x80;
+                if ((GetWindowLongW(h, -20) & LayeredToolWindow) != LayeredToolWindow) return true;
+            }
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static bool HasMixedHitTest(IntPtr hwnd) {
+        Rect r, after;
+        if (!GetWindowRect(hwnd, out r)) return false;
+        bool hit = false, pass = false;
+        for (int y = r.Top + 1; y < r.Bottom && !(hit && pass); y += 4) {
+            for (int x = r.Left + 1; x < r.Right; x += 4) {
+                var pt = new Point { X=x, Y=y };
+                if (MonitorFromPoint(pt, 0) == IntPtr.Zero) continue;
+                if (WindowFromPoint(pt) == hwnd) hit = true; else pass = true;
+                if (hit && pass) break;
+            }
+        }
+        return hit && pass && GetWindowRect(hwnd, out after) && r.Equals(after);
+    }
+}
+'@
+
+$exe = Get-Item -LiteralPath $ExePath
+$app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $previous = $null
+    $moved = $false
+    while ($clock.Elapsed.TotalSeconds -lt 30) {
+        if ($app.HasExited) { throw "Application exited during startup: $($app.ExitCode)" }
+        $hwnd = [ShimejiSmoke]::Find($app.Id, $false)
+        $r = New-Object ShimejiSmoke+Rect
+        if ($hwnd -ne [IntPtr]::Zero -and [ShimejiSmoke]::GetWindowRect($hwnd, [ref]$r) -and
+            ($r.Right - $r.Left) -gt 1 -and ($r.Bottom - $r.Top) -gt 1) {
+            if ($previous -and $previous.Handle -eq $hwnd -and
+                ($previous.X -ne $r.Left -or $previous.Y -ne $r.Top)) {
+                $moved = $true
+                Write-Output "Layered mascot moved: ($($previous.X),$($previous.Y)) -> ($($r.Left),$($r.Top))"
+                break
+            }
+            $previous = @{ Handle=$hwnd; X=$r.Left; Y=$r.Top }
+        }
+        Start-Sleep -Milliseconds 30
+    }
+    if (!$moved) { throw 'No moving, sprite-sized layered mascot window observed' }
+
+    $clock.Restart()
+    while (![ShimejiSmoke]::HasMixedHitTest($hwnd)) {
+        if ($app.HasExited -or $clock.Elapsed.TotalSeconds -gt 20) { throw 'No mixed sprite/background hit test observed' }
+        Start-Sleep -Milliseconds 30
+    }
+    Write-Output 'Hit test: mascot and click-through points inside one sprite rectangle'
+
+    # Right-button release opens the mascot menu. Do not move the real cursor.
+    foreach ($msg in @(0x0204, 0x0205)) {
+        if (![ShimejiSmoke]::PostMessageW($hwnd, $msg, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            throw 'Could not deliver the right-button event'
+        }
+    }
+    $clock.Restart()
+    while ([ShimejiSmoke]::Find($app.Id, $true) -eq [IntPtr]::Zero) {
+        if ($app.HasExited -or $clock.Elapsed.TotalSeconds -gt 10) { throw 'No mascot popup observed' }
+        Start-Sleep -Milliseconds 30
+    }
+    Write-Output 'Right-click: native popup visible'
+} finally {
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    $app.Dispose()
+}
