@@ -136,8 +136,8 @@ Java 版と同じ挙動で動作します。
 | 項目 | 内容 |
 |---|---|
 | 対応 OS | **Windows のみ**（Win32 API・windows-rs による直描きに依存）。macOS / Linux は非対応です。要望があれば検討します。 |
-| Windows x64 | `cargo test --locked --release`: 637 件成功（2026-12-09）。同梱画像セットを使った歩行・ドラッグ・投げ・一時停止の 24 tick を Arm64 との比較基準にしています。 |
-| Windows Arm64 | Windows 11 Arm64 上で同じ 637 件が成功（2026-12-09）。24 tick の行動名・座標・向き・画像名が x64 と一致。両 CPU の `Windows parity` ジョブでは、全テストに続いて配布 ZIP からアプリを起動し、窓の移動・ヒットテスト・右クリックメニューも検査します。 |
+| Windows x64 | 修正版で `cargo test --locked --release --target x86_64-pc-windows-msvc` が639件成功（2026-12-09）。歩行・ドラッグ・投げ・一時停止の24 tick は引き続き同じ基準に一致します。 |
+| Windows Arm64 | [修正前の Windows 11 Arm64 検証](https://github.com/itisabc/buna-shimeji/actions/runs/48211796906)では637件が成功し、24 tick の行動名・座標・向き・画像名が x64 と一致しました。画面上のマウス判定は同じランナーの公開 x64 版でも成功せず、CI 全体は未合格です。待機・変身の修正と新しい背景窓による透過判定は、この結果には含まれません。 |
 | 長時間起動 | **未検証**。数時間〜日単位の連続稼働テストは未実施です。 |
 
 ## 6. 未実装・Phase 2 予定

@@ -64,9 +64,7 @@
 //! Reload 結線（tray.rs `apply_tray_command` の Reload 分岐は lib API として残し・
 //! wiring 側で自前処理）:
 //! `load_materials` → Err なら log + 現状維持 / Ok なら resolver map 差し替え +
-//! [`Manager::reload`] + 全 view [`MascotView::reset`] + 全 mascot
-//! [`Mascot::set_needs_repaint(true)`]（新資産で同一 pose なら set_image が同値
-//! no-op により needs_repaint が立たない経路の遮断・本タスクの lib 小改修）。
+//! [`Manager::reload`]。変身と同様、資産が変わった個体は次の描画前にキャッシュを破棄する。
 
 // release は GUI サブシステム（コンソール非表示）。debug（cargo run）は
 // コンソール表示のまま（既定 false の show_console と整合）。
@@ -219,9 +217,7 @@ impl App {
                 return;
             }
         }
-        let elapsed = self.last_tick.elapsed();
-        // タイマー約束の回復（elapsed < 間隔 = 残り時間 / >= 間隔 = 40ms クランプ）
-        *control_flow = ControlFlow::WaitUntil(self.last_tick + Manager::next_delay(elapsed));
+        *control_flow = ControlFlow::WaitUntil(next_tick_deadline(self.last_tick, Instant::now()));
     }
 
     /// マスコット窓の不足分補充（1×1 → draw glue で正寸化）。
@@ -413,12 +409,6 @@ impl App {
                 self.manager.reload(materials);
                 // 「呼ぶ」の色の一覧は Reload が読み直した tint.xml に従う（スライス 11）
                 self.rebuild_tray_menu();
-                // 全 view reset（ImageKey に set 名を含まないため必須・design §1.10(c)）
-                self.views.iter_mut().for_each(MascotView::reset);
-                // 全マスコットへ再描画要求（rebind は builds needs_repaint を立てない・
-                // set_image 同値 no-op 経路の遮断）
-                self.manager
-                    .apply_all(|mascot| mascot.set_needs_repaint(true));
             }
             Err(err) => {
                 log::error!("reload failed; keeping current state: {err}");
@@ -430,6 +420,23 @@ impl App {
 // =====================================================================
 // 結線ヘルパ群（動的3経路 = NewEvents クローズ / WindowEvent / LoopDestroyed）
 // =====================================================================
+
+fn next_tick_deadline(last_tick: Instant, now: Instant) -> Instant {
+    now + Manager::next_delay(now - last_tick)
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_wait_preserves_deadline_without_catching_up_overdue_ticks() {
+    use std::time::Duration;
+    let last = Instant::now();
+    for (elapsed_ms, deadline_ms) in [(0, 40), (30, 40), (39, 40), (100, 140)] {
+        assert_eq!(
+            next_tick_deadline(last, last + Duration::from_millis(elapsed_ms)),
+            last + Duration::from_millis(deadline_ms)
+        );
+    }
+}
 
 /// `window_id` → view index 特定（マスコット窓の MouseInput / CursorMoved の送付先）。
 fn view_index_of(views: &[MascotView], window_id: WindowId) -> Option<usize> {
@@ -477,6 +484,10 @@ fn handle_draws(
             // create 失敗で view 未補充 → 次回再試行
             return;
         };
+        if mascot.take_image_set_changed() {
+            view.reset();
+            mascot.set_needs_repaint(true);
+        }
         if !mascot.needs_repaint() {
             return;
         }

@@ -10,21 +10,21 @@
     zip に加えて SHA256 を <zip>.sha256.txt（標準チェックサム形式）として出力する。
 
 .PARAMETER Version
-    パッケージのバージョン文字列（例: 0.1.2）。省略時は Cargo.toml の version を使用。
+    Cargo パッケージの想定バージョン（例: 0.1.4）。指定してもバージョンは上書きせず、一致しなければ失敗する。
 
 .PARAMETER SkipBuild
-    指定時は cargo build --release をスキップする。
+    指定時は Cargo のターゲットディレクトリにあるビルド済み exe を使う。版リソースは必須。
 
 .PARAMETER OutputDir
     出力先ディレクトリ。省略時は <repo>/target/package。相対指定はリポジトリルート基準。
 
 .PARAMETER Architecture
-    指定時は対応する MSVC ターゲットをビルドする。省略時は従来どおり target/release を使う。
+    指定時は対応する MSVC ターゲットを使う。-SkipBuild で省略すると、ターゲットディレクトリ直下の release を使う。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture x64
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -SkipBuild -Version 0.1.2
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture arm64 -SkipBuild -Version 0.1.4
 #>
 [CmdletBinding()]
 param(
@@ -61,60 +61,87 @@ elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
 }
 $OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
 
-$CargoToml       = Join-Path $RepoRoot 'Cargo.toml'
-$BuildArgs       = @('build', '--release', '--locked', '--bin', 'shimeji')
-$TargetDir       = Join-Path $RepoRoot 'target'
-if ($Architecture) {
-    $triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
-    $BuildArgs += @('--target', $triple)
-    $TargetDir = Join-Path $TargetDir $triple
-}
-$ExePath         = Join-Path $TargetDir 'release\shimeji.exe'
-$ConfSrc         = Join-Path $RepoRoot 'conf'
-$ImgSrc          = Join-Path $RepoRoot 'img'
-$ReadmeSrc       = Join-Path $RepoRoot 'README.md'
-$LicenseSrc      = Join-Path $RepoRoot 'LICENSE'
-$DefaultSettings = Join-Path $ConfSrc 'settings.default.toml'
-
 # --- 事前チェック -----------------------------------------------------------
+$CargoToml = Join-Path $RepoRoot 'Cargo.toml'
 if (-not (Test-Path -LiteralPath $CargoToml -PathType Leaf)) {
     Fail "Cargo.toml not found: $CargoToml"
 }
-if (-not (Test-Path -LiteralPath $DefaultSettings -PathType Leaf)) {
-    Fail "Default settings template not found: $DefaultSettings"
+
+$Files = @(
+    'README.md', 'LICENSE'
+    'conf\actions.xml', 'conf\behaviors.xml', 'conf\Mascot.xsd', 'conf\TintPalette.xsd'
+    'conf\lang\en.toml', 'conf\lang\ja.toml', 'conf\settings.default.toml'
+    'img\Shimeji\banner.bmp', 'img\KuroShimeji\banner.bmp'
+    'img\GamingShimeji\conf\tint.xml', 'img\PastelShimeji\conf\tint.xml'
+    foreach ($set in 'Shimeji', 'KuroShimeji', 'GamingShimeji', 'PastelShimeji') {
+        1..46 | ForEach-Object { "img\$set\shime$_.png" }
+    }
+)
+foreach ($file in $Files) {
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $file) -PathType Leaf)) {
+        Fail "Required package file not found: $file"
+    }
 }
 
 # --- バージョン決定 ---------------------------------------------------------
-if ([string]::IsNullOrWhiteSpace($Version)) {
-    $cargoText = Get-Content -LiteralPath $CargoToml -Raw
-    $match = [regex]::Match($cargoText, '(?m)^\s*version\s*=\s*"([^"]+)"')
-    if (-not $match.Success) {
-        Fail "Could not parse 'version' from Cargo.toml: $CargoToml"
+$previousEncoding = [Console]::OutputEncoding
+Push-Location -LiteralPath $RepoRoot
+try {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $metadataJson = & cargo metadata --locked --no-deps --format-version 1
+    if ($LASTEXITCODE -ne 0) {
+        Fail "cargo metadata failed with exit code $LASTEXITCODE"
     }
-    $Version = $match.Groups[1].Value
-}
-Write-Host "Packaging buna-shimeji v$Version"
+    $metadata = $metadataJson | ConvertFrom-Json
+    $package = $metadata.packages | Where-Object { $_.manifest_path -eq $CargoToml }
+    if (-not $package) {
+        Fail "Cargo metadata does not contain the package for $CargoToml"
+    }
+    if ($PSBoundParameters.ContainsKey('Version') -and $Version -cne $package.version) {
+        Fail "Expected version $Version but Cargo package version is $($package.version)"
+    }
+    $Version = $package.version
+    Write-Host "Packaging buna-shimeji v$Version"
 
-# --- ビルド -----------------------------------------------------------------
-if (-not $SkipBuild) {
-    Write-Host "Building release binary (cargo $BuildArgs)..."
-    Push-Location -LiteralPath $RepoRoot
-    try {
-        & cargo @BuildArgs
+    # --- ビルド -------------------------------------------------------------
+    $triple = if ($Architecture) {
+        @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
+    }
+    if ($SkipBuild) {
+        $TargetDir = $metadata.target_directory
+        if ($triple) {
+            $TargetDir = Join-Path $TargetDir $triple
+        }
+        $ExePath = Join-Path $TargetDir 'release\shimeji.exe'
+    }
+    else {
+        $BuildArgs = @('build', '--release', '--locked', '--bin', 'shimeji', '--message-format=json-render-diagnostics')
+        if ($triple) {
+            $BuildArgs += @('--target', $triple)
+        }
+        Write-Host "Building release binary (cargo $BuildArgs)..."
+        $buildMessages = & cargo @BuildArgs
         if ($LASTEXITCODE -ne 0) {
             Fail "cargo build --release failed with exit code $LASTEXITCODE"
         }
+        $ExePath = $buildMessages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.package_id -ceq $package.id -and
+            $_.target.name -eq 'shimeji' -and $_.target.kind -contains 'bin' -and $_.executable
+        } | Select-Object -ExpandProperty executable
+        if ($ExePath.Count -ne 1) {
+            Fail 'Cargo did not report exactly one executable for the shimeji binary'
+        }
     }
-    finally {
-        Pop-Location
-    }
+}
+finally {
+    [Console]::OutputEncoding = $previousEncoding
+    Pop-Location
 }
 
 if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
     Fail "Release binary not found: $ExePath (build it first or omit -SkipBuild)"
 }
 
-# --- ステージ準備 -----------------------------------------------------------
 $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($ExePath))
 try {
     if ($reader.ReadUInt16() -ne 0x5a4d) { Fail "Not a Windows executable: $ExePath" }
@@ -133,6 +160,15 @@ $actual = switch ($machine) {
 if ($Architecture -and $actual -ne $Architecture) {
     Fail "Expected $Architecture but found $actual in $ExePath"
 }
+$exeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).FileVersion
+if (-not $exeVersion) {
+    Fail "Release binary has no FileVersion resource: $ExePath"
+}
+if ($exeVersion -cne $Version) {
+    Fail "Expected FileVersion $Version but found $exeVersion in $ExePath"
+}
+
+# --- ステージ準備 -----------------------------------------------------------
 $suffix = @{ x64 = 'win64'; arm64 = 'win-arm64' }[$actual]
 $StageName = "buna-shimeji-v$Version-$suffix"
 $StageDir  = Join-Path $OutputDir $StageName
@@ -150,44 +186,41 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 # --- コピー -----------------------------------------------------------------
 Write-Host "Staging files into $StageDir"
-Copy-Item -LiteralPath $ExePath   -Destination $StageDir
-Copy-Item -LiteralPath $ConfSrc   -Destination (Join-Path $StageDir 'conf') -Recurse
-Copy-Item -LiteralPath $ImgSrc    -Destination (Join-Path $StageDir 'img')  -Recurse
-Copy-Item -LiteralPath $ReadmeSrc -Destination $StageDir
-Copy-Item -LiteralPath $LicenseSrc -Destination $StageDir
-
-# --- settings テンプレート差し替え -----------------------------------------
-# 開発環境の settings.toml が混入していれば除去し、default テンプレートを
-# settings.toml として同封する（doc/releasing.md §1）。
-$StageConf        = Join-Path $StageDir 'conf'
-$StageSettings    = Join-Path $StageConf 'settings.toml'
-$StageDefaultPath = Join-Path $StageConf 'settings.default.toml'
-
-Remove-Item -LiteralPath $StageSettings -Force -ErrorAction Ignore
-
-if (-not (Test-Path -LiteralPath $StageDefaultPath -PathType Leaf)) {
-    Fail "Settings template missing in stage: $StageDefaultPath"
+$sources = [ordered]@{ 'shimeji.exe' = $ExePath }
+foreach ($file in $Files) {
+    $relativeDestination = if ($file -eq 'conf\settings.default.toml') { 'conf\settings.toml' } else { $file }
+    $sources[$relativeDestination] = Join-Path $RepoRoot $file
 }
-Rename-Item -LiteralPath $StageDefaultPath -NewName 'settings.toml'
-
-# ステージ内に default テンプレートが残っておらず、settings.toml が
-# テンプレートと同一内容であることを検証する。
-if (Test-Path -LiteralPath $StageDefaultPath) {
-    Fail "settings.default.toml must not remain in the package: $StageDefaultPath"
-}
-if (-not (Test-Path -LiteralPath $StageSettings -PathType Leaf)) {
-    Fail "Packaged settings.toml not found: $StageSettings"
-}
-
-$templateHash = (Get-FileHash -LiteralPath $DefaultSettings -Algorithm SHA256).Hash
-$stageHash    = (Get-FileHash -LiteralPath $StageSettings   -Algorithm SHA256).Hash
-if ($templateHash -ne $stageHash) {
-    Fail "Packaged conf/settings.toml does not match conf/settings.default.toml"
+foreach ($relative in $sources.Keys) {
+    $destination = Join-Path $StageDir $relative
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+    [IO.File]::Copy($sources[$relative], $destination)
 }
 
 # --- zip 作成 ---------------------------------------------------------------
 Write-Host "Compressing archive..."
-Compress-Archive -Path $StageDir -DestinationPath $ZipPath -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$tempZip = Join-Path $OutputDir ([guid]::NewGuid().ToString('N') + '.tmp')
+try {
+    $zip = [IO.Compression.ZipFile]::Open($tempZip, 'Create')
+    try {
+        foreach ($relative in $sources.Keys) {
+            $name = "$StageName/" + $relative.Replace('\', '/')
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $StageDir $relative), $name)
+        }
+    } finally { $zip.Dispose() }
+    $zip = [IO.Compression.ZipFile]::OpenRead($tempZip)
+    try {
+        if ($zip.Entries.Count -ne $sources.Count) { throw 'Unexpected package entry count' }
+        foreach ($relative in $sources.Keys) {
+            $entry = $zip.GetEntry("$StageName/" + $relative.Replace('\', '/'))
+            $stream = $entry.Open()
+            try { $packed = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
+            if ($packed -ne (Get-FileHash -LiteralPath $sources[$relative]).Hash) { throw "Package content mismatch: $relative" }
+        }
+    } finally { $zip.Dispose() }
+    [IO.File]::Copy($tempZip, $ZipPath, $true)
+} finally { [IO.File]::Delete($tempZip) }
 
 # --- 結果表示 ---------------------------------------------------------------
 $zipInfo = Get-Item -LiteralPath $ZipPath

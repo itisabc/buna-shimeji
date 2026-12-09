@@ -1060,7 +1060,21 @@ fn load_materials_uses_set_specific_behaviors() {
 // 契約 B: Mascot::rebind_image_set / image_set
 // =====================================================================
 
-/// rebind は image_set_name と Arc<ImageSet> の 2 フィールド差し替えのみ。
+#[test]
+fn changing_assets_invalidates_the_displayed_pose_even_with_the_same_name_and_size() {
+    let old = image_set_with("A", "pose.png", 16, 16);
+    let new = image_set_with("B", "pose.png", 16, 16);
+    let mut mascot = Mascot::new("A", Arc::clone(&old), (0, 0));
+    mascot.clear_needs_repaint();
+    mascot.rebind_image_set("A", old);
+    assert!(!mascot.take_image_set_changed());
+    mascot.rebind_image_set("B", Arc::clone(&new));
+    mascot.rebind_image_set("B", new);
+    assert!(mascot.take_image_set_changed());
+    assert!(!mascot.take_image_set_changed());
+}
+
+/// rebind は image_set_name と Arc<ImageSet> を付け替える。
 /// behavior / anchor / look_right / time / paused / dragging / needs_repaint は
 /// 一切不変。image_set() は差し替え後の Arc を deref して観測できる。
 ///

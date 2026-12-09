@@ -429,6 +429,7 @@ pub struct Mascot {
     /// 不変の画像セット（design.md §1.5: 不変データのみ Arc 共有）。
     /// animation.rs の apply_pose からフレームを引くため crate 内公開。
     pub(crate) image_set: Arc<ImageSet>,
+    image_set_changed: bool,
     /// 実行中の Behavior（Java `Mascot.behavior` 相当）。
     /// 遷移の take/put-back を behavior.rs からも行うため crate 内公開。
     pub(crate) behavior: Option<BehaviorRunner>,
@@ -479,6 +480,7 @@ impl Mascot {
         Mascot {
             image_set_name: image_set_name.into(),
             image_set,
+            image_set_changed: false,
             behavior: None,
             anchor,
             look_right: false,
@@ -754,12 +756,7 @@ impl Mascot {
         self.needs_repaint = false;
     }
 
-    /// 再描画要否フラグを設定する（Reload 後の全マスコット強制再描画用・#10b-2c）。
-    /// [`Mascot::rebind_image_set`] は needs_repaint を立てないため、Reload 成功後に
-    /// wiring（main）が全マスコットへ再設定する（design.md §1.10 (c)「Reload 後の
-    /// 再描画は wiring が MascotView::reset() で全ビュー再描画」の mascot 側補完・
-    /// 新資産で同一 pose → set_image 同値 no-op の場合 needs_repaint が立たない
-    /// 経路の遮断用）。
+    /// 再描画要否フラグを設定する。
     pub fn set_needs_repaint(&mut self, needs_repaint: bool) {
         self.needs_repaint = needs_repaint;
     }
@@ -864,19 +861,20 @@ impl Mascot {
         &self.image_set_name
     }
 
-    /// Reload（#9d）用の画像セット付け替え。`image_set_name` と `image_set`
-    /// （Arc）の **2 フィールド差し替えのみ** を行う。
-    /// 実行中 behavior（runner）/ anchor / look_right / time / paused / dragging /
-    /// needs_repaint は一切変更しない（同名 behavior の再構築・再選択・
-    /// 再描画要求は呼び出し側（[`crate::app::manager::Manager::reload`]）の責務。
-    /// design.md §2「Reload 時に既存 ImageSet 参照」行の新系付け替え相当）。
+    /// Reload・変身時に画像セットを付け替える。ポーズ名が同じでも新しい画素を描く必要がある。
     pub fn rebind_image_set(
         &mut self,
         image_set_name: impl Into<String>,
         image_set: Arc<ImageSet>,
     ) {
+        self.image_set_changed |= !Arc::ptr_eq(&self.image_set, &image_set);
         self.image_set_name = image_set_name.into();
         self.image_set = image_set;
+    }
+
+    /// 前回の描画以降に別の画像セットに付け替わったかを取り出す。
+    pub fn take_image_set_changed(&mut self) -> bool {
+        std::mem::take(&mut self.image_set_changed)
     }
 
     /// 保持中の画像セットへの参照（Arc の deref・Reload (#9d) の差し替え観測点）。
