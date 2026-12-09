@@ -18,6 +18,8 @@ public static class ShimejiSmoke {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point pt);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point pt, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint relation);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(
         IntPtr hwnd, System.Text.StringBuilder name, int max);
@@ -48,6 +50,16 @@ public static class ShimejiSmoke {
         return name.ToString();
     }
     public static string LastSample { get; private set; }
+    static IntPtr lastOther;
+    public static bool SampledWindowAbove(IntPtr hwnd) {
+        var root = GetAncestor(lastOther, 2); // GA_ROOT
+        for (int i = 0; i < 256; i++) {
+            hwnd = GetWindow(hwnd, 3); // GW_HWNDPREV
+            if (hwnd == IntPtr.Zero) break;
+            if (hwnd == root) return true;
+        }
+        return false;
+    }
     public static bool HasMixedHitTest(IntPtr hwnd) {
         Rect r, after;
         if (!GetWindowRect(hwnd, out r)) {
@@ -68,6 +80,7 @@ public static class ShimejiSmoke {
             }
         }
         bool stable = GetWindowRect(hwnd, out after) && r.Equals(after);
+        lastOther = other;
         LastSample = String.Format("rect={0},{1},{2},{3}; onScreen={4}; hit={5}; pass={6}; stable={7}; other={8}; foreground={9}",
             r.Left, r.Top, r.Right, r.Bottom, sampled, hit, pass, stable, WindowClass(other), WindowClass(GetForegroundWindow()));
         return hit && pass && stable;
@@ -100,13 +113,16 @@ try {
     if (!$moved) { throw 'No moving, sprite-sized layered mascot window observed' }
 
     $clock.Restart()
+    $hitFailure = $null
     while (![ShimejiSmoke]::HasMixedHitTest($hwnd)) {
         if ($app.HasExited -or $clock.Elapsed.TotalSeconds -gt 20) {
-            throw "No mixed sprite/background hit test observed: $([ShimejiSmoke]::LastSample)"
+            $hitFailure = "No mixed sprite/background hit test observed: $([ShimejiSmoke]::LastSample); otherAboveMascot=$([ShimejiSmoke]::SampledWindowAbove($hwnd))"
+            Write-Warning $hitFailure
+            break
         }
         Start-Sleep -Milliseconds 30
     }
-    Write-Output 'Hit test: mascot and click-through points inside one sprite rectangle'
+    if (!$hitFailure) { Write-Output 'Hit test: mascot and click-through points inside one sprite rectangle' }
 
     # Right-button release opens the mascot menu. Do not move the real cursor.
     foreach ($msg in @(0x0204, 0x0205)) {
@@ -120,6 +136,7 @@ try {
         Start-Sleep -Milliseconds 30
     }
     Write-Output 'Right-click: native popup visible'
+    if ($hitFailure) { throw $hitFailure }
 } finally {
     if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
     $app.Dispose()
