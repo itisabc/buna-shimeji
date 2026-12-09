@@ -1,6 +1,9 @@
 # 改行コードの自動正規化（リポジトリ内は LF）
 * text=auto
 
+# 配布テンプレートは初回起動時に生成する設定とバイト単位で一致させる
+/conf/settings.default.toml text eol=lf
+
 # バイナリ資産（差分・マージ対象外）
 *.png binary
 *.ico binary
