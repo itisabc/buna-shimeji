@@ -17,6 +17,7 @@ public static class ShimejiSmoke {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point pt);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point pt, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(
         IntPtr hwnd, System.Text.StringBuilder name, int max);
@@ -40,19 +41,36 @@ public static class ShimejiSmoke {
         }, IntPtr.Zero);
         return found;
     }
+    static string WindowClass(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return "(none)";
+        var name = new System.Text.StringBuilder(128);
+        GetClassNameW(hwnd, name, name.Capacity);
+        return name.ToString();
+    }
+    public static string LastSample { get; private set; }
     public static bool HasMixedHitTest(IntPtr hwnd) {
         Rect r, after;
-        if (!GetWindowRect(hwnd, out r)) return false;
+        if (!GetWindowRect(hwnd, out r)) {
+            LastSample = "mascot window no longer exists";
+            return false;
+        }
         bool hit = false, pass = false;
+        int sampled = 0;
+        IntPtr other = IntPtr.Zero;
         for (int y = r.Top + 1; y < r.Bottom && !(hit && pass); y += 4) {
             for (int x = r.Left + 1; x < r.Right; x += 4) {
                 var pt = new Point { X=x, Y=y };
                 if (MonitorFromPoint(pt, 0) == IntPtr.Zero) continue;
-                if (WindowFromPoint(pt) == hwnd) hit = true; else pass = true;
+                sampled++;
+                var target = WindowFromPoint(pt);
+                if (target == hwnd) hit = true; else { pass = true; other = target; }
                 if (hit && pass) break;
             }
         }
-        return hit && pass && GetWindowRect(hwnd, out after) && r.Equals(after);
+        bool stable = GetWindowRect(hwnd, out after) && r.Equals(after);
+        LastSample = String.Format("rect={0},{1},{2},{3}; onScreen={4}; hit={5}; pass={6}; stable={7}; other={8}; foreground={9}",
+            r.Left, r.Top, r.Right, r.Bottom, sampled, hit, pass, stable, WindowClass(other), WindowClass(GetForegroundWindow()));
+        return hit && pass && stable;
     }
 }
 '@
@@ -83,7 +101,9 @@ try {
 
     $clock.Restart()
     while (![ShimejiSmoke]::HasMixedHitTest($hwnd)) {
-        if ($app.HasExited -or $clock.Elapsed.TotalSeconds -gt 20) { throw 'No mixed sprite/background hit test observed' }
+        if ($app.HasExited -or $clock.Elapsed.TotalSeconds -gt 20) {
+            throw "No mixed sprite/background hit test observed: $([ShimejiSmoke]::LastSample)"
+        }
         Start-Sleep -Milliseconds 30
     }
     Write-Output 'Hit test: mascot and click-through points inside one sprite rectangle'
