@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Build and package buna-shimeji for Windows x64 or Arm64.
+    Build and package buna-shimeji for Windows x64.
 
 .DESCRIPTION
     Automates the manual steps documented in doc/releasing.md (§1 構成 / §3 パッケージ).
@@ -10,21 +10,18 @@
     zip に加えて SHA256 を <zip>.sha256.txt（標準チェックサム形式）として出力する。
 
 .PARAMETER Version
-    Cargo パッケージの想定バージョン（例: 0.1.5）。指定してもバージョンは上書きせず、一致しなければ失敗する。
+    Cargo パッケージの想定バージョン（例: 0.1.6）。指定してもバージョンは上書きせず、一致しなければ失敗する。
 
 .PARAMETER SkipBuild
-    指定時は Cargo のターゲットディレクトリにあるビルド済み exe を使う。版リソースは必須。
+    ターゲット指定なしでビルドした release\shimeji.exe を使う。版リソースは必須。
 
 .PARAMETER OutputDir
     出力先ディレクトリ。省略時は <repo>/target/package。相対指定はリポジトリルート基準。
 
-.PARAMETER Architecture
-    指定時は対応する MSVC ターゲットを使う。-SkipBuild で省略すると、ターゲットディレクトリ直下の release を使う。
-
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture x64
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture arm64 -SkipBuild -Version 0.1.5
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -SkipBuild -Version 0.1.6
 #>
 [CmdletBinding()]
 param(
@@ -35,10 +32,7 @@ param(
     [switch]$SkipBuild,
 
     [Parameter()]
-    [string]$OutputDir,
-
-    [ValidateSet('x64', 'arm64')]
-    [string]$Architecture
+    [string]$OutputDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -104,21 +98,11 @@ try {
     Write-Host "Packaging buna-shimeji v$Version"
 
     # --- ビルド -------------------------------------------------------------
-    $triple = if ($Architecture) {
-        @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
-    }
     if ($SkipBuild) {
-        $TargetDir = $metadata.target_directory
-        if ($triple) {
-            $TargetDir = Join-Path $TargetDir $triple
-        }
-        $ExePath = Join-Path $TargetDir 'release\shimeji.exe'
+        $ExePath = Join-Path $metadata.target_directory 'release\shimeji.exe'
     }
     else {
         $BuildArgs = @('build', '--release', '--locked', '--bin', 'shimeji', '--message-format=json-render-diagnostics')
-        if ($triple) {
-            $BuildArgs += @('--target', $triple)
-        }
         Write-Host "Building release binary (cargo $BuildArgs)..."
         $buildMessages = & cargo @BuildArgs
         if ($LASTEXITCODE -ne 0) {
@@ -152,13 +136,8 @@ try {
 } finally {
     $reader.Dispose()
 }
-$actual = switch ($machine) {
-    0x8664 { 'x64' }
-    0xaa64 { 'arm64' }
-    default { Fail ('Unsupported PE machine 0x{0:X4}: {1}' -f $machine, $ExePath) }
-}
-if ($Architecture -and $actual -ne $Architecture) {
-    Fail "Expected $Architecture but found $actual in $ExePath"
+if ($machine -ne 0x8664) {
+    Fail ('Expected x64 executable, found PE machine 0x{0:X4}: {1}' -f $machine, $ExePath)
 }
 $exeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).FileVersion
 if (-not $exeVersion) {
@@ -169,8 +148,7 @@ if ($exeVersion -cne $Version) {
 }
 
 # --- ステージ準備 -----------------------------------------------------------
-$suffix = @{ x64 = 'win64'; arm64 = 'win-arm64' }[$actual]
-$StageName = "buna-shimeji-v$Version-$suffix"
+$StageName = "buna-shimeji-v$Version-win64"
 $StageDir  = Join-Path $OutputDir $StageName
 $ZipPath   = Join-Path $OutputDir "$StageName.zip"
 

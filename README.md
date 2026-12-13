@@ -4,7 +4,7 @@
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)
 
-Windows 用デスクトップマスコット「しめじ」の Rust 実装です。
+Windows x64 用デスクトップマスコット「しめじ」の Rust 実装です。
 Java 版（Shimeji-ee / Shimeji-Desktop 系）を参考に、主要なマスコット挙動（歩く・落ちる・ジャンプ・
 ドラッグ・スロー・増殖・変身・ウィンドウ運び）を、tao + windows-rs による
 軽量実装で実現しています（透過描画は CreateDIBSection + UpdateLayeredWindow）。
@@ -138,16 +138,14 @@ cargo run --release     # 実行（exe と同じ場所に conf/ と img/ が必�
 cargo test --locked     # 単体・統合テスト（同梱 XML を使った動作確認を含む）
 ```
 
-Windows Arm64 版の ZIP は `.\scripts\package.ps1 -Architecture arm64` で作成します。
+配布用の ZIP は `.\scripts\package.ps1` で作成します。
 必要なビルドツールと検証手順は[配布とリリース](doc/releasing.md)を参照してください。
 
 実装済み機能と Windows での動作確認結果は[機能対応表](doc/feature-status.md)を参照してください。
 
 ## 対応環境・既知の制限
 
-- **対応 OS: Windows のみ**（Win32 API・windows-rs による直描きに依存）。macOS / Linux は非対応です。
-- `win64` は従来の x64 版、`win-arm64` は Windows on Arm 用のネイティブビルドです。
-  Arm64 上での動作確認状況は[機能対応表](doc/feature-status.md#5-対応環境既知の制限)を参照してください。
+- **対応 OS: Windows 10 / 11（x64）のみ**。macOS / Linux は非対応です。
 - **長時間の連続起動は未検証**です（数時間〜日単位の連続稼働テストは未実施）。
 
 ## ライセンス

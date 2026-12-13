@@ -1,6 +1,5 @@
 #Requires -Version 5.1
 param(
-    [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Architecture,
     [Parameter(Mandatory)][string]$ExePath
 )
 $ErrorActionPreference = 'Stop'
@@ -24,17 +23,21 @@ try {
     Set-Content -LiteralPath "$tree/img/Shimeji/extra.png" -Value 'not for distribution'
 
     $env:CARGO_TARGET_DIR = Join-Path $tmp 'cargo-output'
-    $triple = @{x64='x86_64-pc-windows-msvc'; arm64='aarch64-pc-windows-msvc'}[$Architecture]
-    $bin = New-Item -ItemType Directory -Force "$env:CARGO_TARGET_DIR/$triple/release"
+    $bin = New-Item -ItemType Directory -Force "$env:CARGO_TARGET_DIR/release"
     $candidate = Join-Path $bin.FullName 'shimeji.exe'
-    Copy-Item -LiteralPath $exe -Destination $candidate
-    [IO.File]::SetAttributes($candidate, [IO.FileAttributes]::Hidden)
     $dest = Join-Path $tmp 'dist[1]'
     $current = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
-    $suffix = @{x64='win64'; arm64='win-arm64'}[$Architecture]
-    $decoy = New-Item -ItemType Directory -Force "$tmp/dist1/buna-shimeji-v$current-$suffix"
+    $decoy = New-Item -ItemType Directory -Force "$tmp/dist1/buna-shimeji-v$current-win64"
     Set-Content -LiteralPath (Join-Path $decoy.FullName 'wrong-tree.txt') -Value 'not the staged directory'
-    $argsForPackage = @('-NoProfile','-File',"$tree/scripts/package.ps1",'-Architecture',$Architecture,'-SkipBuild','-OutputDir',$dest)
+    $argsForPackage = @('-NoProfile','-File',"$tree/scripts/package.ps1",'-SkipBuild','-OutputDir',$dest)
+    $bytes = [IO.File]::ReadAllBytes($exe)
+    $machine = [BitConverter]::ToInt32($bytes, 0x3c) + 4
+    [BitConverter]::GetBytes([uint16]0x014c).CopyTo($bytes, $machine)
+    [IO.File]::WriteAllBytes($candidate, $bytes)
+    & powershell.exe @argsForPackage
+    if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $dest)) { throw 'Non-x64 executable was not rejected before staging' }
+    Copy-Item -LiteralPath $exe -Destination $candidate -Force
+    [IO.File]::SetAttributes($candidate, [IO.FileAttributes]::Hidden)
     & powershell.exe @argsForPackage -Version '0.0.0-wrong'
     if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $dest)) { throw 'Wrong version was not rejected before staging' }
     & powershell.exe @argsForPackage
@@ -66,7 +69,7 @@ try {
     }
     & powershell.exe @argsForPackage
     if ($LASTEXITCODE -eq 0 -or (Get-ChildItem -LiteralPath $dest -Filter '*0.0.0-test*')) { throw 'Stale executable was packaged' }
-    Write-Output 'PASS: wrong version and stale exe rejected, alternate target packaged, private extras excluded'
+    Write-Output 'PASS: non-x64, wrong version and stale exe rejected, alternate target directory packaged, private extras excluded'
 } finally {
     $env:CARGO_TARGET_DIR = $savedTarget
     Remove-Item -LiteralPath $tmp -Recurse -Force

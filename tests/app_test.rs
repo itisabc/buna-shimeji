@@ -194,7 +194,7 @@ impl OsSource for FakeSource {
 
 type EnvHandle = Rc<RefCell<FakeState>>;
 
-/// 同梱 XML・画像、同じ画面、同じ入力での x64 配布版の軌跡を CPU 間で照合する。
+/// 同梱 XML・画像、同じ画面、同じ入力での軌跡を x64 配布版の記録と照合する。
 #[test]
 fn bundled_mascot_replays_x64_walk_drag_throw_and_pause() {
     use shimeji::app::reload::load_materials;
