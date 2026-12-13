@@ -7,7 +7,7 @@
 //! - mascot.* 変数（asset-report.md §1-3 網羅リスト）+ 注入変数（FootX/TargetY/Gap）
 //! - to_java_int（JLS 5.1.3: NaN→0・trunc toward zero・飽和）
 //! - EvalError（未対応式は panic せず Err）
-//! - 資産 194 式の全件評価（roxmltree で conf 実物から抽出）
+//! - 資産の全式評価（roxmltree で conf 実物から抽出）
 //!
 //! 実装 (src/config/) は未存在のため cargo test は compile error = RED が正常。
 
@@ -695,7 +695,7 @@ fn eval_errors_are_returned_not_panicked() {
 }
 
 // =====================================================================
-// 資産 194 式の全件評価（最重要の焼き込み）
+// 資産の全式評価（最重要の焼き込み）
 // =====================================================================
 
 /// conf 実物の全属性値から ${...} / #{...} 式を抽出する（資産は式が属性にのみ現れる）。
@@ -722,14 +722,13 @@ fn extract_expressions(path: &std::path::Path) -> Vec<(String, String)> {
 }
 
 #[test]
-fn bake_all_194_asset_expressions_evaluate_without_error() {
+fn bake_all_asset_expressions_evaluate_without_error() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("conf");
     let actions = extract_expressions(&dir.join("actions.xml"));
     let behaviors = extract_expressions(&dir.join("behaviors.xml"));
 
-    // asset-report.md §1-1: actions 141 ${} + 29 #{} = 170、behaviors 3 + 21 = 24、計 194
-    assert_eq!(actions.len(), 170, "actions.xml の式数");
-    assert_eq!(behaviors.len(), 24, "behaviors.xml の式数");
+    assert_eq!(actions.len(), 195, "actions.xml の式数");
+    assert_eq!(behaviors.len(), 25, "behaviors.xml の式数");
 
     let mut failures: Vec<String> = Vec::new();
     for (file, list) in [("actions.xml", &actions), ("behaviors.xml", &behaviors)] {

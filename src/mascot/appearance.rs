@@ -1,4 +1,4 @@
-use super::{ImageState, Mascot, Rect};
+use super::{motion::MotionFrame, ImageState, Mascot, Rect};
 use crate::render::imageset::ImageSet;
 use crate::tint::{hsl_to_rgb, TintMode, TintStyle};
 use std::sync::Arc;
@@ -9,6 +9,7 @@ pub(super) struct Appearance {
     image_set_changed: bool,
     needs_repaint: bool,
     image: Option<ImageState>,
+    motion: MotionFrame,
     previous: Option<ImageState>,
     tint: TintStyle,
     tint_hue: f32,
@@ -22,6 +23,7 @@ impl Appearance {
             image_set_changed: false,
             needs_repaint: true,
             image: None,
+            motion: MotionFrame::default(),
             previous: None,
             tint: TintStyle::default(),
             tint_hue: 0.0,
@@ -41,6 +43,15 @@ impl Mascot {
 
     pub fn image(&self) -> Option<&ImageState> {
         self.appearance.image.as_ref()
+    }
+
+    pub fn motion(&self) -> MotionFrame {
+        self.appearance.motion
+    }
+
+    pub(super) fn set_motion(&mut self, motion: MotionFrame) {
+        self.appearance.needs_repaint |= self.appearance.motion != motion;
+        self.appearance.motion = motion;
     }
 
     pub fn set_look_right(&mut self, look_right: bool) {

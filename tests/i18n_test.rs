@@ -41,11 +41,10 @@ use std::path::{Path, PathBuf};
 use shimeji::i18n::{Lang, UiKey, DEFAULT_LANGUAGE};
 use shimeji::tray::{GeneralSettings, Settings};
 
-/// 設計 §3-A の UI キー数 + 色づけの追加キー（`SpawnDefault`）。
-/// 許可色の UI（`AllowedColors` / `AllowThisColor`）は 2026-09-23 のスライス 11 で撤去した。
-const UI_KEY_COUNT: usize = 22;
+/// 行動カテゴリを含む UI キー数。
+const UI_KEY_COUNT: usize = 30;
 /// 設計 §6.2-2 の behaviors.xml の Behavior 数。
-const BEHAVIOR_NAME_COUNT: usize = 57;
+const BEHAVIOR_NAME_COUNT: usize = 75;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -119,7 +118,7 @@ impl Drop for TempLangDir {
 // 契約 1: UiKey::ALL / key() の型付き正本
 // =====================================================================
 
-/// `UiKey::ALL` は設計 §3-A の 20 キー。`key()` は非空の識別子文字列を返し重複しない。
+/// `key()` は非空の識別子文字列を返し重複しない。
 #[test]
 fn ui_key_all_is_unique_and_key_strings_are_identifiers() {
     let all = UiKey::ALL;

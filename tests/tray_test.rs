@@ -2145,6 +2145,38 @@ fn tray_menu_sync_allowed_updates_all_check_items() {
 // 契約 C-2: TrayMenuModel — popup メニュー構成（design §3-11 最小セット）
 // =====================================================================
 
+#[test]
+fn popup_groups_every_bundled_behavior_once_and_preserves_its_command() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("conf/behaviors.xml");
+    let table = BehaviorTable::new(&shimeji::config::parse_behaviors(&path).unwrap());
+    let manager = make_manager(single_monitor_env().0, table, ScriptedFactory::new());
+    let mut menu = manager.behavior_menu_items("Shimeji");
+    let lang = ja_lang();
+    let model = TrayMenuModel::build_popup(3, &fixture_all(&[]).inputs(), &menu, false, &lang);
+    let root = model.menu().items();
+    let groups = expect_submenu(&root[1], "行為の設定").items();
+    let mut seen = Vec::new();
+    for group in &groups {
+        let group = expect_submenu(group, "行動の分類");
+        assert_ne!(group.text(), "その他", "同梱行動の分類漏れ");
+        let items = group.items();
+        assert!(!items.is_empty());
+        for item in items {
+            let Some(TrayCommand::SetBehaviorFor(3, name)) = model.command_of(item.id()) else {
+                panic!("wrong command for {}", group.text());
+            };
+            assert_eq!(expect_item_text(&item, "行動"), lang.behavior_text(&name));
+            if name == "AirRoll" {
+                assert_eq!(group.text(), "ジャンプ・着地");
+            }
+            seen.push(name);
+        }
+    }
+    seen.sort();
+    menu.selectable.sort();
+    assert_eq!(seen, menu.selectable);
+}
+
 /// popup: 呼ぶ（tray と同内容）/ 個別行動指定（selectable のみ・toggleable 専用は
 /// 出さない）/ separator / 一時停止 or 再開（is_paused で切替）/ 消す。
 /// index は build_popup に渡した値が TrayCommand に載る。
@@ -2200,7 +2232,11 @@ fn popup_menu_structure_selectable_only_and_paused_label() {
     // 2. 「行為の設定」: selectable のみ（toggleable 専用の Spin は出ない）
     let behavior = expect_submenu(&items[1], "行為の設定");
     assert_eq!(behavior.text(), "行為の設定");
-    let rows = behavior.items();
+    let groups = behavior.items();
+    assert_eq!(groups.len(), 1, "空の分類は表示しない");
+    let other = expect_submenu(&groups[0], "独自行動");
+    assert_eq!(other.text(), "その他");
+    let rows = other.items();
     assert_eq!(rows.len(), 3, "toggleable 専用（Spin）は popup に出さない");
     for (position, name) in ["Walk", "Stare", "Jump"].into_iter().enumerate() {
         assert_eq!(expect_item_text(&rows[position], "行動"), name);

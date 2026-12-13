@@ -26,7 +26,9 @@
 
 use super::env::resolve_work_area;
 use super::{EnvironmentView, Mascot, MascotContext, Rng};
-use crate::config::script::{EvalContext, EvalError, EvalValue, Variable, Variables};
+use crate::config::script::{
+    ConstantValue, EvalContext, EvalError, EvalValue, Variable, Variables,
+};
 use crate::config::{
     BehaviorEntry, BehaviorRef, BehaviorsConfig, NextBehaviorList, SequenceChild, VarMap,
 };
@@ -193,6 +195,7 @@ pub(crate) fn set_behavior_and_init(
     factory: &mut dyn BehaviorFactory,
     rng: &mut dyn Rng,
 ) -> Result<(), BehaviorError> {
+    mascot.set_motion(Default::default());
     let result = loop {
         match mascot.start_action(runner.action.as_mut(), env, rng) {
             Ok(true) => break Ok(()),
@@ -537,7 +540,8 @@ impl BehaviorTable {
     ///   L496 refs 逐語）。非 toggleable は短絡により env を参照しない・toggleable
     ///   は [`EnvironmentView::behavior_disabled`]（true = 無効リストに含まれる）が
     ///   false（= 無効リスト非含有）のとき通過。未知名の参照候補は除外（Java L602）
-    /// - total_frequency > 0 で頻度選択（乱数 1 回・XML 順 walk）。
+    /// - BreedingFrequencyBase がある表では自然増殖の確率を先に確保し、残りを
+    ///   通常候補の重みで分ける。どちらも乱数は合計 1 回、各組内では XML 順。
     ///   決まらない / total == 0 なら再配置（乱数 1 回）+ Fall フォールバック
     pub fn build_next_behavior(
         &self,
@@ -557,8 +561,21 @@ impl BehaviorTable {
         // 載せる（mascot.* は識別子解決側で優先されるため定数に上書きされない）。
         vars.set_attrs(self.constants.clone());
 
-        let mut candidates: Vec<(&str, i64)> = Vec::new();
-        let mut total_frequency = 0i64;
+        let breeding_base = match self.constants.get("BreedingFrequencyBase") {
+            Some(Variable::Constant(ConstantValue::Number(n))) if *n > 0.0 => Some(*n),
+            _ => None,
+        };
+        let mut normal = Vec::new();
+        let mut breeding = Vec::new();
+        let mut add = |name, frequency: i32| {
+            if breeding_base.is_some() && matches!(name, "SplitIntoTwo" | "PullUpShimeji") {
+                if frequency > 0 && env.breeding_allowed() {
+                    breeding.push((name, i64::from(frequency)));
+                }
+            } else {
+                normal.push((name, i64::from(frequency)));
+            }
+        };
 
         let previous = previous_name.and_then(|name| self.find(name));
         // Java: prevBehaviorBuilder == null || prevBehaviorBuilder.isNextAdditive()
@@ -573,8 +590,7 @@ impl BehaviorTable {
                 if Self::row_is_effective(row, &mut vars, &ctx)
                     && Self::is_behavior_enabled(row, mascot.image_set_name(), env)
                 {
-                    candidates.push((row.name.as_str(), i64::from(row.frequency)));
-                    total_frequency += i64::from(row.frequency);
+                    add(row.name.as_str(), row.frequency);
                 }
             }
         }
@@ -591,17 +607,28 @@ impl BehaviorTable {
                         env,
                     )
                 {
-                    candidates.push((reference.name.as_str(), i64::from(reference.frequency)));
-                    total_frequency += i64::from(reference.frequency);
+                    add(reference.name.as_str(), reference.frequency);
                 }
             }
         }
 
-        // Java L506-515: 頻度選択
-        if total_frequency > 0 {
-            let mut random = rng.unit() * total_frequency as f64;
-            for (name, frequency) in &candidates {
-                random -= *frequency as f64;
+        let normal_weight: i64 = normal.iter().map(|(_, weight)| weight).sum();
+        let breeding_weight: i64 = breeding.iter().map(|(_, weight)| weight).sum();
+        if normal_weight > 0 || breeding_weight > 0 {
+            let chance = breeding_base.map_or(0.0, |base| {
+                (breeding_weight as f64 / base).min(1.0) / f64::from(snapshot.total_count.max(1))
+            });
+            let draw = rng.unit();
+            let (pool, mut random) = if draw < chance {
+                (breeding, draw / chance * breeding_weight as f64)
+            } else {
+                (
+                    normal,
+                    (draw - chance) / (1.0 - chance) * normal_weight as f64,
+                )
+            };
+            for (name, frequency) in pool {
+                random -= frequency as f64;
                 if random < 0.0 {
                     return self.build_behavior_direct(name, factory, mascot);
                 }

@@ -109,6 +109,7 @@ use std::time::{Duration, Instant};
 
 use shimeji::app::environment::{Environment, OsSource, SoundPlayer};
 use shimeji::app::manager::Manager;
+use shimeji::app::reload::ReloadMaterial;
 use shimeji::config::script::Variable;
 use shimeji::config::{
     ActionDef, ActionsConfig, Animation, BehaviorDef, BehaviorEntry, BehaviorsConfig, BorderType,
@@ -194,31 +195,121 @@ impl OsSource for FakeSource {
 
 type EnvHandle = Rc<RefCell<FakeState>>;
 
-/// 同梱 XML・画像、同じ画面、同じ入力での軌跡を x64 配布版の記録と照合する。
-#[test]
-fn bundled_mascot_replays_x64_walk_drag_throw_and_pause() {
+fn bundled_set() -> &'static ReloadMaterial {
     use shimeji::app::reload::load_materials;
-    use shimeji::mascot::{action::factory::XmlBehaviorFactory, rng::JavaRandom};
-    use std::fmt::Write;
     use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let set = load_materials(&root.join("conf"), &root.join("img"), &HashMap::new())
-        .unwrap()
-        .into_iter()
-        .find(|m| m.name == "Shimeji")
-        .unwrap();
+    static SET: std::sync::LazyLock<ReloadMaterial> = std::sync::LazyLock::new(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        load_materials(&root.join("conf"), &root.join("img"), &HashMap::new())
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == "Shimeji")
+            .unwrap()
+    });
+    &SET
+}
+
+fn bundled_manager(script_rng: impl Rng + 'static) -> (Manager, EnvHandle) {
+    use shimeji::mascot::{action::factory::XmlBehaviorFactory, rng::JavaRandom};
+    let set = bundled_set();
     let area = rect(0, 0, 800, 600);
     let (mut env, desktop) = env_with_monitors(vec![(area, area)]);
-    env.set_rng(Box::new(JavaRandom::new(42)));
-    let factory = XmlBehaviorFactory::from_sets([(set.name, set.actions)]);
+    env.set_rng(Box::new(script_rng));
+    let factory = XmlBehaviorFactory::from_sets([(set.name.clone(), set.actions.clone())]);
     let mut manager = Manager::new(
         env,
-        set.table,
+        set.table.clone(),
         Box::new(factory),
         Box::new(JavaRandom::new(42)),
     );
     manager.set_image_set_resolver(move |_| Some(set.image_set.clone()));
+    (manager, desktop)
+}
+
+fn floor_draw(table: &BehaviorTable, env: &Environment, count: i32, draw: f64) -> String {
+    use shimeji::mascot::action::factory::XmlBehaviorFactory;
+    let set = bundled_set();
+    let mut factory = XmlBehaviorFactory::from_sets([(set.name.clone(), set.actions.clone())]);
+    let mut m = Mascot::new(&set.name, set.image_set.clone(), (960, 1040));
+    m.set_total_count(count);
+    table
+        .build_next_behavior(None, &mut m, env, &mut factory, &mut FixedUnitRng(draw))
+        .unwrap()
+        .name
+}
+
+#[test]
+fn breeding_odds_scale_inversely_even_when_normal_weights_change() {
+    let (env, _) = single_monitor_env();
+    env.tick();
+    let mut table = bundled_set().table.clone();
+    for weight in [200, 1_000_000] {
+        table
+            .rows
+            .iter_mut()
+            .find(|r| r.name == "StandUp")
+            .unwrap()
+            .frequency = weight;
+        for n in [1, 2, 10, 49] {
+            let pick = |draw| floor_draw(&table, &env, n, draw / f64::from(n));
+            assert_eq!(pick(0.02695), "SplitIntoTwo");
+            assert_eq!(pick(0.02696), "PullUpShimeji");
+            assert_eq!(pick(0.05390), "PullUpShimeji");
+            assert_eq!(pick(0.05391), "StandUp");
+        }
+    }
+}
+
+#[test]
+fn breeding_respects_population_and_toggles_without_transferring_disabled_odds() {
+    let (mut env, _) = single_monitor_env();
+    env.tick();
+    let table = &bundled_set().table;
+    assert_eq!(floor_draw(table, &env, 50, 0.0), "StandUp");
+    env.set_behavior_enabled("Shimeji", "SplitIntoTwo", false);
+    assert_eq!(floor_draw(table, &env, 1, 0.02), "PullUpShimeji");
+    assert_eq!(floor_draw(table, &env, 1, 0.03), "StandUp");
+    env.set_breeding_allowed(false);
+    assert_eq!(floor_draw(table, &env, 1, 0.0), "StandUp");
+}
+
+#[test]
+fn initial_breeding_draw_counts_existing_mascots_and_the_new_one() {
+    use shimeji::mascot::action::factory::XmlBehaviorFactory;
+    let set = bundled_set();
+    let (env, _) = single_monitor_env();
+    let factory = XmlBehaviorFactory::from_sets([(set.name.clone(), set.actions.clone())]);
+    let mut manager = Manager::new(
+        env,
+        set.table.clone(),
+        Box::new(factory),
+        Box::new(FixedUnitRng(0.04)),
+    );
+    manager.set_image_set_resolver(move |_| Some(set.image_set.clone()));
+    for x in [800, 900] {
+        manager
+            .environment_view()
+            .queue_spawn_next("Shimeji", (x, 1040), false);
+    }
+    let now = Instant::now();
+    manager.tick(now);
+    let mut names = Vec::new();
+    manager.apply_all(|m| names.push(m.behavior_name().unwrap().to_owned()));
+    assert_eq!(names, ["PullUpShimeji", "StandUp"]);
+    for tick in 1..=160 {
+        manager.tick(now + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS));
+    }
+    assert_eq!(manager.count(), 3);
+}
+
+/// 同梱 XML・画像、同じ画面、同じ入力での軌跡を x64 配布版の記録と照合する。
+#[test]
+fn bundled_mascot_replays_x64_walk_drag_throw_and_pause() {
+    use shimeji::mascot::rng::JavaRandom;
+    use std::fmt::Write;
+
+    let (mut manager, desktop) = bundled_manager(JavaRandom::new(42));
     manager
         .environment_view()
         .queue_spawn("Shimeji", (320, 600), false, "WalkAlongWorkAreaFloor");
@@ -260,6 +351,332 @@ fn bundled_mascot_replays_x64_walk_drag_throw_and_pause() {
             .replace("\r\n", "\n"),
         "\n{trace}"
     );
+}
+
+fn play_routine(name: &str, start: (i32, i32), draw: f64, mut observe: impl FnMut(&Mascot)) {
+    let (mut manager, desktop) = bundled_manager(FixedUnitRng(draw));
+    if start.1 < 600 {
+        desktop.borrow_mut().active_window = Some((7, rect(100, start.1, 700, 500)));
+    }
+    manager
+        .environment_view()
+        .queue_spawn("Shimeji", start, false, "SitDown");
+    let now = Instant::now();
+    manager.tick(now);
+    let menu = manager.behavior_menu_items("Shimeji");
+    assert!(menu.selectable.iter().any(|item| item == name), "{name}");
+    manager.set_behavior_at(0, name);
+    for tick in 1..=800 {
+        manager.tick(now + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS));
+        assert_eq!(manager.count(), 1, "{name} at {tick}");
+        let mut finished = false;
+        manager.apply_all(|m| {
+            if m.behavior_name() != Some(name) {
+                assert!(tick > 1, "{name} never started");
+                assert_ne!(m.behavior_name(), Some("Fall"), "{name} lost its footing");
+                finished = true;
+                return;
+            }
+            assert!(m.image().is_some(), "{name} at {tick}");
+            observe(m);
+        });
+        if finished {
+            return;
+        }
+    }
+    panic!("{name} never finished");
+}
+
+#[test]
+fn sprite_motions_change_a_single_pose_without_moving_the_floor_anchor() {
+    for name in [
+        "SleepBreathing",
+        "SoftLanding",
+        "BigStretch",
+        "Shiver",
+        "AirRoll",
+        "ChargeJump",
+    ] {
+        let mut first = None;
+        let mut changed = false;
+        play_routine(name, (220, 600), 0.5, |m| {
+            assert_eq!(m.anchor(), (220, 600), "{name}");
+            let image = m.image().unwrap();
+            let (pose, motion) = first.get_or_insert_with(|| (image.image_ref.clone(), m.motion()));
+            assert_eq!(image.image_ref, *pose, "{name}");
+            changed |= m.motion() != *motion;
+        });
+        assert!(changed, "{name} stayed still");
+    }
+}
+
+#[test]
+fn sprite_motion_freezes_on_pause_and_clears_when_the_same_pose_takes_over() {
+    let (mut manager, _) = bundled_manager(FixedUnitRng(0.5));
+    manager
+        .environment_view()
+        .queue_spawn("Shimeji", (220, 600), false, "BigStretch");
+    let now = Instant::now();
+    let at = |tick| now + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS);
+    for tick in 0..25 {
+        manager.tick(at(tick));
+    }
+    let mut frozen = None;
+    manager.apply_all(|m| {
+        assert_ne!(m.motion(), Default::default());
+        frozen = Some(m.motion());
+        m.clear_needs_repaint();
+    });
+    manager.toggle_pause_all();
+    manager.tick(at(25));
+    manager.apply_all(|m| assert_eq!(Some(m.motion()), frozen));
+    manager.set_behavior_at(0, "StandUp");
+    manager.apply_all(|m| assert_eq!(m.motion(), Default::default()));
+    manager.toggle_pause_all();
+    manager.tick(at(26));
+    manager.apply_all(|m| {
+        assert_eq!(m.image().unwrap().image_ref, "shime1.png");
+        assert_eq!(m.motion(), Default::default());
+        assert!(m.needs_repaint());
+    });
+    assert!(frozen.is_some());
+}
+
+#[test]
+fn dozing_mascot_rolls_over_and_may_fall_asleep_again_before_sitting_up() {
+    for (draw, expected_naps) in [(0.1, 2), (0.9, 1)] {
+        let mut naps = 0;
+        let mut asleep = false;
+        let mut sides = [false; 2];
+        let mut sitting = false;
+        play_routine("DozeOff", (400, 600), draw, |m| {
+            assert_eq!(m.anchor(), (400, 600));
+            let image = m.image().unwrap().image_ref.as_str();
+            if image == "shime21.png" {
+                naps += usize::from(!asleep);
+                sides[m.look_right() as usize] = true;
+            }
+            asleep = image == "shime21.png";
+            sitting = image == "shime11.png";
+        });
+        assert_eq!(naps, expected_naps);
+        assert_eq!(sides, [true, true]);
+        assert!(sitting);
+    }
+}
+
+#[test]
+fn wall_kicks_alternate_up_both_sides_and_finish_seated_on_the_window() {
+    for (start, wall, edge) in [(300, 0, 160), (500, 800, 640)] {
+        let (mut manager, desktop) = bundled_manager(FixedUnitRng(0.5));
+        desktop.borrow_mut().active_window = Some((7, rect(160, 120, 640, 520)));
+        manager
+            .environment_view()
+            .queue_spawn("Shimeji", (start, 600), false, "SitDown");
+        let now = Instant::now();
+        manager.tick(now);
+        manager.set_behavior_at(0, "WallKickClimb");
+        let mut grips = Vec::new();
+        let mut seated = 0;
+        let mut finished = false;
+        for tick in 1..=400 {
+            manager.tick(now + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS));
+            assert_eq!(manager.count(), 1);
+            manager.apply_all(|m| {
+                if m.behavior_name() != Some("WallKickClimb") {
+                    assert!(tick > 1, "wall kick never started");
+                    assert_ne!(m.behavior_name(), Some("Fall"));
+                    finished = true;
+                    return;
+                }
+                let (x, y) = m.anchor();
+                assert!(
+                    !(160 < x && x < 640 && 120 < y && y < 520),
+                    "inside window at {x},{y}"
+                );
+                match m.image().unwrap().image_ref.as_str() {
+                    "shime13.png" if grips.last() != Some(&(x, y)) => {
+                        assert_eq!(x, if grips.len() % 2 == 0 { wall } else { edge });
+                        assert!(grips.last().is_none_or(|&(_, last)| last > y));
+                        if x == edge {
+                            assert!((121..=520).contains(&y));
+                        }
+                        grips.push((x, y));
+                    }
+                    "shime11.png" => {
+                        assert!(160 < x && x < 640 && y == 120);
+                        seated += 1;
+                    }
+                    _ => {}
+                }
+            });
+            if finished {
+                break;
+            }
+        }
+        assert!(finished && grips.len() >= 3 && seated > 1);
+    }
+}
+
+#[test]
+fn wall_kicks_drop_when_the_window_or_work_area_changes() {
+    let window = rect(160, 120, 640, 520);
+    for (change, floor) in [
+        (None, 600),
+        (Some((7, rect(180, 120, 660, 520))), 600),
+        (Some((8, window)), 600),
+        (Some((7, window)), 560),
+    ] {
+        let (mut manager, desktop) = bundled_manager(FixedUnitRng(0.5));
+        desktop.borrow_mut().active_window = Some((7, window));
+        manager
+            .environment_view()
+            .queue_spawn("Shimeji", (80, 600), false, "SitDown");
+        let now = Instant::now();
+        manager.tick(now);
+        manager.set_behavior_at(0, "WallKickClimb");
+        let mut airborne = false;
+        for tick in 1..=100 {
+            manager.tick(now + Duration::from_millis(tick * Manager::TICK_INTERVAL_MS));
+            assert_eq!(manager.count(), 1);
+            if airborne {
+                manager.apply_all(|m| assert_eq!(m.behavior_name(), Some("Fall")));
+                break;
+            }
+            manager.apply_all(|m| airborne = m.anchor().1 < 500 && m.anchor().0 > 0);
+            if airborne {
+                desktop.borrow_mut().active_window = change;
+                desktop.borrow_mut().monitors[0].1.bottom = floor;
+            }
+        }
+        assert!(airborne);
+    }
+}
+
+#[test]
+fn natural_wall_kicks_require_a_reachable_gap() {
+    let (mut manager, _) = bundled_manager(FixedUnitRng(0.5));
+    manager
+        .environment_view()
+        .queue_spawn("Shimeji", (80, 600), false, "SitDown");
+    let now = Instant::now();
+    manager.tick(now);
+    manager.set_behavior_at(0, "WallKickClimb");
+    manager.tick(now + Duration::from_millis(Manager::TICK_INTERVAL_MS));
+    assert_eq!(manager.count(), 1);
+    manager.apply_all(|m| assert_ne!(m.behavior_name(), Some("WallKickClimb")));
+
+    let mut table = bundled_set().table.clone();
+    table
+        .rows
+        .retain(|r| matches!(r.name.as_str(), "WallKickClimb" | "StandUp"));
+    let (env, desktop) = single_monitor_env();
+    for (window, expected) in [
+        (Some(rect(200, 140, 1200, 900)), "WallKickClimb"),
+        (Some(rect(40, 140, 1200, 900)), "StandUp"),
+        (Some(rect(600, 140, 1200, 900)), "StandUp"),
+        (Some(rect(200, 140, 1200, 300)), "StandUp"),
+        (Some(rect(200, 140, 930, 1060)), "StandUp"),
+        (Some(rect(990, 140, 1720, 1060)), "StandUp"),
+        (Some(rect(200, 140, 930, 1040)), "WallKickClimb"),
+        (None, "StandUp"),
+    ] {
+        desktop.borrow_mut().active_window = window.map(|w| (7, w));
+        env.tick();
+        assert_eq!(floor_draw(&table, &env, 1, 0.999), expected);
+    }
+}
+
+#[test]
+fn missing_wall_kick_poses_do_not_loop_on_the_only_available_behavior() {
+    use shimeji::mascot::action::factory::XmlBehaviorFactory;
+    let set = bundled_set();
+    let mut table = set.table.clone();
+    table
+        .rows
+        .retain(|r| matches!(r.name.as_str(), "WallKickClimb" | "Fall" | "SitDown"));
+    table
+        .rows
+        .iter_mut()
+        .find(|r| r.name == "SitDown")
+        .unwrap()
+        .frequency = 0;
+    let disabled: Vec<_> = (0..4).map(|i| ("WallKickClimb".into(), i)).collect();
+    let factory = XmlBehaviorFactory::new((*set.actions).clone(), &disabled);
+    let (env, desktop) = single_monitor_env();
+    desktop.borrow_mut().active_window = Some((7, rect(200, 140, 1200, 900)));
+    let mut manager = Manager::new(env, table, Box::new(factory), Box::new(FixedUnitRng(0.5)));
+    manager.set_image_set_resolver(move |_| Some(set.image_set.clone()));
+    manager
+        .environment_view()
+        .queue_spawn("Shimeji", (120, 1040), false, "SitDown");
+    let now = Instant::now();
+    manager.tick(now);
+    manager.set_behavior_at(0, "WallKickClimb");
+    manager.tick(now + Duration::from_millis(Manager::TICK_INTERVAL_MS));
+    assert_eq!(manager.count(), 1);
+    manager.apply_all(|m| assert_eq!(m.behavior_name(), Some("Fall")));
+}
+
+#[test]
+fn failed_climb_retries_then_rests_inward_on_either_side() {
+    for (x, wall) in [(80, 0), (720, 800)] {
+        let mut climbs = 0;
+        let mut last = (x, 600);
+        let mut seated = false;
+        play_routine("SlipDownWall", last, 0.5, |m| {
+            let (x, y) = m.anchor();
+            if y < 600 {
+                assert_eq!(x, wall);
+                climbs += usize::from(last.1 == 600);
+            }
+            last = (x, y);
+            seated = m.image().unwrap().image_ref == "shime11.png";
+        });
+        assert_eq!(climbs, 2);
+        assert!(seated && last.1 == 600 && (1..800).contains(&last.0));
+    }
+}
+
+#[test]
+fn daily_routines_finish_on_their_surface_and_jumps_leave_it() {
+    for name in [
+        "Sunbathe",
+        "PushUps",
+        "HopInPlace",
+        "SideSteps",
+        "Stroll",
+        "ChangeOfMind",
+        "SprintAndTrip",
+        "KickOffWall",
+        "PeekOverEdge",
+    ] {
+        let floor = if name == "PeekOverEdge" { 200 } else { 600 };
+        let mut last = (220, floor);
+        let mut airborne = false;
+        let mut reached_edge = false;
+        let mut moved_inward = false;
+        play_routine(name, last, 0.5, |m| {
+            last = m.anchor();
+            assert!(
+                (0..=800).contains(&last.0) && (0..=floor).contains(&last.1),
+                "{name}: {last:?}"
+            );
+            airborne |= last.1 < floor && last.0 > 0;
+            reached_edge |= last.0 == 100;
+            moved_inward |= last.0 > 220;
+        });
+        assert_eq!(last.1, floor, "{name}");
+        if matches!(name, "HopInPlace" | "KickOffWall") {
+            assert!(airborne, "{name}");
+        }
+        if matches!(name, "ChangeOfMind" | "SideSteps") {
+            assert!(moved_inward && last.0 == 220, "{name}: {last:?}");
+        }
+        if name == "PeekOverEdge" {
+            assert!(reached_edge && last.0 == 100);
+        }
+    }
 }
 
 /// モニタ構成つき Environment（handle も返す・tick 間に状態差し替え可能）。

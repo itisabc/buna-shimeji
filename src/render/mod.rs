@@ -36,12 +36,15 @@
 //! バッチなら 3 ms/tick）。
 
 pub mod imageset;
+mod motion;
 
 use tao::event_loop::EventLoopWindowTarget;
 use tao::window::Window;
 
+use crate::mascot::motion::MotionFrame;
 use crate::render::imageset::Frame;
 use crate::win::window::{GlowLayer, LayeredWindow, MoveBatch, WindowError};
+use motion::Warp;
 
 /// 最後に描画した画像を識別するキー（image_ref + flip + 寸法 + tint + グローの同一性のみ。
 /// ピクセル内容は比較しない — 同一 image_ref のフレーム内容は実行中に不変で、
@@ -101,6 +104,7 @@ pub fn is_unchanged(
 #[derive(Debug, Clone)]
 struct PendingDraw {
     key: ImageKey,
+    warp: Option<Warp>,
     /// 内容を ULW で送る位置（= この tick の窓位置）。
     origin: (i32, i32),
     /// DIB を更新済みで ULW 送信が必要か（移動だけの tick は `false`）。
@@ -125,6 +129,8 @@ struct PendingDraw {
 pub struct MascotView {
     window: LayeredWindow,
     last_image: Option<ImageKey>,
+    last_warp: Option<Warp>,
+    transformed: Frame,
     /// 最後に反映した窓位置 = sprite 左上のスクリーン座標。
     last_origin: Option<(i32, i32)>,
     /// [`MascotView::commit`] で反映する予約（内容が変わった tick のみ `Some`）。
@@ -145,6 +151,8 @@ impl MascotView {
         Ok(MascotView {
             window,
             last_image: None,
+            last_warp: None,
+            transformed: Frame::from_rgba(0, 0, Vec::new()),
             last_origin: None,
             pending: None,
         })
@@ -170,18 +178,36 @@ impl MascotView {
         sprite: SpriteDraw<'_>,
         moves: &mut MoveBatch,
     ) -> Result<(), WindowError> {
+        self.stage_with_motion(sprite, MotionFrame::default(), moves)
+    }
+
+    pub fn stage_with_motion(
+        &mut self,
+        sprite: SpriteDraw<'_>,
+        motion: MotionFrame,
+        moves: &mut MoveBatch,
+    ) -> Result<(), WindowError> {
         let frame = sprite.frame;
-        let size = (frame.width, frame.height);
+        let warp = motion
+            .shape
+            .and_then(|shape| Warp::new(frame, sprite.pose_anchor, shape));
+        let size = warp.map_or((frame.width, frame.height), |w| w.size);
+        let anchor = warp.map_or(sprite.pose_anchor, |w| w.anchor);
+        let (dx, dy) = if warp.is_some() {
+            motion.offset
+        } else {
+            (0, 0)
+        };
 
         let offset_x = if sprite.flip {
-            flipped_offset_x(frame.width, sprite.pose_anchor.0)
+            flipped_offset_x(size.0, anchor.0) + dx
         } else {
-            sprite.pose_anchor.0
+            anchor.0 - dx
         };
         // sprite 左上のスクリーン座標 = 窓位置。内容は常に local (0,0)。
         let origin = (
             sprite.anchor_pos.0 - offset_x,
-            sprite.anchor_pos.1 - sprite.pose_anchor.1,
+            sprite.anchor_pos.1 - anchor.1 + dy,
         );
 
         // 窓サイズのドリフト検知（初回・フレーム変更・DPI 遷移の自己修復）。
@@ -205,20 +231,34 @@ impl MascotView {
             glow: sprite.glow,
         };
         // 内容キーの比較（位置は見ない）。移動だけの tick で ULW を省く判定に使う。
-        let content_changed = self.last_image.as_ref() != Some(&key);
-        let unchanged = is_unchanged(
-            self.last_image.as_ref(),
-            self.last_origin,
-            &key,
-            origin,
-            size_drift,
-        );
+        let warp_changed = self.last_warp != warp;
+        let content_changed = warp_changed || self.last_image.as_ref() != Some(&key);
+        let unchanged = !warp_changed
+            && is_unchanged(
+                self.last_image.as_ref(),
+                self.last_origin,
+                &key,
+                origin,
+                size_drift,
+            );
         if unchanged {
             return Ok(());
         }
 
-        moves.add(self.window.hwnd(), origin.0, origin.1);
+        if self.last_origin != Some(origin) || size_drift {
+            moves.add(self.window.hwnd(), origin.0, origin.1);
+        }
         if content_changed || size_drift {
+            let frame = if let Some(warp) = warp {
+                warp.draw(
+                    frame,
+                    &mut self.transformed,
+                    sprite.glow > 0 && sprite.tint.is_some(),
+                );
+                &self.transformed
+            } else {
+                frame
+            };
             // 内容を DIB に用意し、ULW は flush 後にまとめて送る（位置は窓 API が担う）。
             self.window.blit(
                 &frame.argb,
@@ -248,6 +288,7 @@ impl MascotView {
         // 予約と状態更新（`last_*`）は [`MascotView::commit`] の成功時に確定する。
         self.pending = Some(PendingDraw {
             key,
+            warp,
             origin,
             present: content_changed || size_drift,
         });
@@ -271,6 +312,7 @@ impl MascotView {
             // ULW は位置も同時に渡すため、失敗しなければ移動も反映済みになる。
             self.window.present(draw.origin)?;
             self.last_image = Some(draw.key);
+            self.last_warp = draw.warp;
             self.last_origin = Some(draw.origin);
             return Ok(true);
         }
@@ -283,6 +325,7 @@ impl MascotView {
     /// 最後に描画した状態をクリアする（Reload 対応。次 draw は全再描画になる）。
     pub fn reset(&mut self) {
         self.last_image = None;
+        self.last_warp = None;
         self.last_origin = None;
         self.pending = None;
     }

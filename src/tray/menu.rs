@@ -127,6 +127,37 @@ fn build_spawn_submenu(
     submenu
 }
 
+fn behavior_group(name: &str) -> UiKey {
+    match name {
+        "SitDown"
+        | "SitWhileDanglingLegs"
+        | "SitAndFaceMouse"
+        | "SitAndSpinHead"
+        | "LieDown"
+        | "DozeOff"
+        | "SleepBreathing"
+        | "Sunbathe" => UiKey::GroupRest,
+        "BigStretch" | "Shiver" | "PushUps" | "SideSteps" => UiKey::GroupExercise,
+        "Stroll" | "ChangeOfMind" | "SprintAndTrip" | "CrawlAlongWorkAreaFloor" => UiKey::GroupWalk,
+        "HopInPlace" | "ChargeJump" | "SoftLanding" | "AirRoll" => UiKey::GroupJump,
+        "ClimbAlongWall"
+        | "ClimbAlongCeiling"
+        | "SlipDownWall"
+        | "KickOffWall"
+        | "WallKickClimb"
+        | "RunAndGrabBottomLeftWall"
+        | "RunAndGrabBottomRightWall" => UiKey::GroupClimb,
+        "PeekOverEdge"
+        | "JumpFromBottomOfIE"
+        | "ThrowIEFromLeft"
+        | "ThrowIEFromRight"
+        | "RunAndThrowIEFromLeft"
+        | "RunAndThrowIEFromRight" => UiKey::GroupWindow,
+        "SplitIntoTwo" | "PullUpShimeji" => UiKey::GroupBreed,
+        _ => UiKey::GroupOther,
+    }
+}
+
 impl TrayMenuModel {
     /// トレイメニューを構築する（design §3-11 の 1〜10）:
     ///
@@ -213,15 +244,37 @@ impl TrayMenuModel {
         let spawn = build_spawn_submenu(inputs, &mut commands, lang, UiKey::CallAnother);
         // ② 個別行動指定（selectable のみ）
         let behavior = Submenu::new(lang.text(UiKey::SetBehaviour), true);
-        for name in &menu_items.selectable {
-            let item = MenuItem::new(lang.behavior_text(name), true, None);
-            commands.insert(
-                item.id().clone(),
-                TrayCommand::SetBehaviorFor(index, name.clone()),
-            );
-            behavior
-                .append(&item)
-                .expect("failed to append a behavior menu item");
+        for key in [
+            UiKey::GroupRest,
+            UiKey::GroupExercise,
+            UiKey::GroupWalk,
+            UiKey::GroupJump,
+            UiKey::GroupClimb,
+            UiKey::GroupWindow,
+            UiKey::GroupBreed,
+            UiKey::GroupOther,
+        ] {
+            let mut group = None;
+            for name in menu_items
+                .selectable
+                .iter()
+                .filter(|name| behavior_group(name) == key)
+            {
+                let item = MenuItem::new(lang.behavior_text(name), true, None);
+                commands.insert(
+                    item.id().clone(),
+                    TrayCommand::SetBehaviorFor(index, name.clone()),
+                );
+                group
+                    .get_or_insert_with(|| Submenu::new(lang.text(key), true))
+                    .append(&item)
+                    .expect("failed to append a behavior menu item");
+            }
+            if let Some(group) = group {
+                behavior
+                    .append(&group)
+                    .expect("failed to append a behavior group");
+            }
         }
         // ③ separator
         let separator = PredefinedMenuItem::separator();

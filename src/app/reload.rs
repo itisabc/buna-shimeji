@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use crate::config::{
     parse_actions, parse_behaviors, parse_tint, validate_required_behaviors, ActionsConfig,
-    ConfigError, TintConfig,
+    ConfigError, SequenceChild, TintConfig,
 };
 use crate::mascot::behavior::BehaviorTable;
 use crate::render::imageset::{
@@ -191,10 +191,19 @@ pub fn load_materials(
         actions.strip_animations(&disabled);
 
         // 6. 行動表は set 毎の所有 copy
+        let mut table = BehaviorTable::new(&behaviors);
+        if behaviors_path.parent() == Some(conf_dir) && actions_path.parent() != Some(conf_dir) {
+            // 古い専用 actions にない共通行動を選ぶと、構築失敗で個体ごと消えてしまう。
+            table.rows.retain(|row| {
+                !row.toggleable
+                    || !matches!(&row.action, SequenceChild::Ref { name, .. }
+                    if !actions.actions.contains_key(name))
+            });
+        }
         materials.push(ReloadMaterial {
             name: set,
             image_set,
-            table: BehaviorTable::new(&behaviors),
+            table,
             actions: Arc::new(actions),
             tint,
             disabled_animations: report.disabled,

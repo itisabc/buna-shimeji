@@ -106,7 +106,7 @@ impl Views {
                 image_state.center
             };
 
-            match view.stage(
+            match view.stage_with_motion(
                 SpriteDraw {
                     image_ref: &image_state.image_ref,
                     frame,
@@ -116,6 +116,7 @@ impl Views {
                     tint: mascot.tint_rgb(),
                     glow: mascot.tint_glow(),
                 },
+                mascot.motion(),
                 &mut moves,
             ) {
                 Ok(()) => staged[index] = true,

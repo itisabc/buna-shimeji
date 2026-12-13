@@ -102,6 +102,15 @@ pub fn animation_reset_condition(
 /// - `mascot.set_sound(pose.sound, pose.volume)`（Java `Pose.apply` L30 逐語。
 ///   音の再生はフレーム末尾の `Manager::play_pending_sounds` が行う）
 pub fn apply_pose(pose: &Pose, mascot: &mut Mascot) {
+    apply_pose_with_motion(pose, mascot, Default::default());
+}
+
+pub(super) fn apply_pose_with_motion(
+    pose: &Pose,
+    mascot: &mut Mascot,
+    motion: super::motion::MotionFrame,
+) {
+    mascot.set_motion(motion);
     let dx = if mascot.look_right() {
         -pose.velocity.0
     } else {

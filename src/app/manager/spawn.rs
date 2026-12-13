@@ -123,6 +123,7 @@ impl Manager {
 
         let style = self.resolve_tint(&request.image_set_name, request.tint);
         let mut mascot = Mascot::new(request.image_set_name, image_set, request.anchor);
+        mascot.set_total_count(self.mascots.len() as i32 + 1);
         mascot.set_look_right(request.look_right);
         apply_tint(&mut mascot, style, self.rng.as_mut());
         let env = &self.environment;

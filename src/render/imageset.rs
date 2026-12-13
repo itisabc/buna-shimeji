@@ -41,7 +41,7 @@ const MAX_FRAME_PIXELS: u64 = 4_194_304;
 
 /// フレーム寸法が有効範囲内か（0 超・1 辺 ≤ 8192・総ピクセル ≤ 4_194_304）。
 /// 乗算は u64 で行いオーバーフローを避ける。
-fn valid_frame_dimensions(width: u32, height: u32) -> bool {
+pub(super) fn valid_frame_dimensions(width: u32, height: u32) -> bool {
     let w = u64::from(width);
     let h = u64::from(height);
     width > 0

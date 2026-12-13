@@ -9,6 +9,7 @@ pub mod factory;
 mod fall;
 mod instant;
 mod jump;
+pub(super) mod wall_kick;
 
 pub use build::{build_action, create};
 
@@ -20,6 +21,7 @@ pub enum ActionKind {
     Stay,
     Fall,
     Jump,
+    WallKickClimb,
     Dragged,
     Regist,
     Look,
@@ -52,6 +54,7 @@ pub fn fqn_to_kind(fqn: &str) -> Option<ActionKind> {
     Some(match fqn {
         "com.group_finity.mascot.action.Fall" => Fall,
         "com.group_finity.mascot.action.Jump" => Jump,
+        "com.group_finity.mascot.action.WallKickClimb" => WallKickClimb,
         "com.group_finity.mascot.action.Dragged" => Dragged,
         "com.group_finity.mascot.action.Regist" => Regist,
         "com.group_finity.mascot.action.Look" => Look,

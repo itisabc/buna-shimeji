@@ -14,6 +14,7 @@ use super::complex::Complex;
 use super::fall::{DraggedAction, FallAction, RegistAction};
 use super::instant::{LookAction, MuteAction, OffsetAction};
 use super::jump::{BreedJumpAction, ComplexJumpAction, JumpAction, ScanJumpAction};
+use super::wall_kick::WallKickClimb;
 use super::{fqn_to_kind, ActionKind};
 
 /// アニメの Pose に scale を適用してアクションを直接構築する。
@@ -52,6 +53,7 @@ fn create_owned(
         ActionKind::Stay => Box::new(StayAction::new(attrs, scaled)),
         ActionKind::Fall => Box::new(FallAction::new(attrs, scaled)),
         ActionKind::Jump => Box::new(JumpAction::new(attrs, scaled)),
+        ActionKind::WallKickClimb => Box::new(WallKickClimb::new(attrs, scaled)),
         ActionKind::Dragged => Box::new(DraggedAction::new(attrs, scaled)),
         ActionKind::Regist => Box::new(RegistAction::new(attrs, scaled)),
         ActionKind::Look => Box::new(LookAction::new(attrs)),

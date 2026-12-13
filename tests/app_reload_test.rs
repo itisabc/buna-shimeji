@@ -872,6 +872,22 @@ fn first_pose_image(def: &ActionDef) -> &str {
     animations[0].poses[0].image.as_str()
 }
 
+#[test]
+fn older_set_actions_do_not_offer_unknown_motions_from_shared_behaviors() {
+    let assets = TempAssets::new("older_set_actions");
+    let behaviors = MINIMAL_BEHAVIORS_XML.replace(
+        "</BehaviorList>",
+        r#"<Behavior Name="AirRoll" Toggleable="true" Frequency="20"/></BehaviorList>"#,
+    );
+    assets.write_conf("behaviors.xml", &behaviors);
+    assets.write_set_conf("SetA", "Actions.xml", &actions_xml("/a.png"));
+    assets.write_png("SetA", "a.png", 8, 8);
+    let materials = load_materials(&assets.conf_dir(), &assets.img_dir(), &HashMap::new()).unwrap();
+    let rows = &materials[0].table.rows;
+    assert!(rows.iter().any(|row| row.name == "Walk"));
+    assert!(!rows.iter().any(|row| row.name == "AirRoll"));
+}
+
 /// `conf/<set>/Actions.xml` は `conf/actions.xml` より優先され、**同名 Action でも
 /// set ごとに別内容**になる（デレマスしめじ v1.9 の `Stand` が set ごとに別画像を
 /// 参照する状況の最小再現）。専用ファイルを持たない set は共通 conf へフォールバック。

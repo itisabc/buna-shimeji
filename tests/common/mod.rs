@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use shimeji::config::script::{ConstantValue, EvalContext, EvalValue, Variable, Variables};
 
 /// mascot 状態のモック。フィールドは各テストで書き換えてよい（すべて pub）。
-/// 既定値は「十分に内側の画面・ WorkArea / IE」を想定し、資産 194 式が全て定義値を持つように選んである。
+/// 既定値は「十分に内側の画面・ WorkArea / IE」を想定し、資産の全式が定義値を持つように選んである。
 pub struct MockCtx {
     pub anchor_x: f64,
     pub anchor_y: f64,
@@ -107,6 +107,7 @@ impl EvalContext for MockCtx {
     fn boolean(&self, path: &str) -> Option<bool> {
         match path {
             "mascot.lookRight" => Some(self.look_right),
+            "mascot.canWallKick" => Some(true),
             "mascot.environment.activeIE.visible" => Some(self.ie_visible),
             _ => None,
         }
@@ -241,6 +242,7 @@ pub fn standard_vars() -> Variables {
     vars.inject("FootDX", 0.0);
     vars.inject("TargetY", 0.0);
     vars.inject("Gap", 0.0);
+    vars.inject("ClimbPhase", 0.0);
     vars
 }
 

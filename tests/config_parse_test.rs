@@ -2,8 +2,8 @@
 //!
 //! 検証対象は公開契約のみ:
 //! - parse_actions / parse_behaviors が資産実物（UTF-8 BOM + CRLF）を全件ロードできる
-//! - 構造: Action 92（型分布・Border・Embedded class・attrs 定数）/ Animation 39（Condition 10）/
-//!   Pose 133（必須属性）/ ActionReference 198 / behaviors 57 + Condition グループ 10 +
+//! - 構造: Action 116（型分布・Border・Embedded class・attrs 定数）/ Animation 48（Condition 14）/
+//!   Pose 149（必須属性）/ ActionReference 296 / behaviors 75 + Condition グループ 10 +
 //!   NextBehaviorList 7 + BehaviorReference 12
 //! - XML 属性値 → Variable の構築ルール（${}/#{} → Script、true/false→Bool、数値→Number、他→Text）
 //! - 入れ子 Condition の AND 積み上げ / Behavior 自身の Condition 属性の保持
@@ -133,8 +133,8 @@ fn count_refs(def: &ActionDef) -> usize {
 ///
 /// 注: 契約上 `animations` は Animate にのみ明記されているが、Java ActionBuilder は
 /// Embedded/Stay/Move/Animate の全型で animations を保持する（ActionBuilder.java の
-/// buildAction: 全型が animations を受け取る）。資産の Animation 39 件の内訳は
-/// Stay 11 / Move 7 / Animate 5 / Embedded 16 であり、全件検証（39/133）には
+/// buildAction: 全型が animations を受け取る）。資産の Animation 48 件の内訳は
+/// Stay 12 / Move 8 / Animate 8 / Embedded 20 であり、全件検証には
 /// 全型での保持が前提になる。ここでは Java 準拠の形で検証する。
 fn collect_animations<'a>(def: &'a ActionDef, out: &mut Vec<&'a Animation>) {
     match def {
@@ -222,11 +222,11 @@ const ACTIONS_XML_HEAD: &str = concat!(
 // =====================================================================
 
 #[test]
-fn real_actions_load_with_92_unique_actions() {
+fn real_actions_load_with_unique_names() {
     let cfg = real_actions();
     assert_eq!(
         cfg.actions.len(),
-        92,
+        116,
         "Action 定義数（2 つの ActionList 合計）"
     );
     // 重複名があると BTreeMap に潰れて件数が合わない（パーサは重複で Err になる別テストあり）
@@ -257,7 +257,6 @@ fn real_actions_load_with_92_unique_actions() {
 
 #[test]
 fn real_actions_type_distribution() {
-    // asset-report §3-2: Sequence 59 / Embedded 12 / Stay 10 / Move 6 / Animate 5（Select はネストのみ）
     let cfg = real_actions();
     let (mut embedded, mut stay, mut mov, mut animate, mut sequence, mut select) =
         (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
@@ -271,20 +270,19 @@ fn real_actions_type_distribution() {
             ActionDef::Select { .. } => select += 1,
         }
     }
-    assert_eq!(embedded, 12);
-    assert_eq!(stay, 10);
-    assert_eq!(mov, 6);
-    assert_eq!(animate, 5);
-    assert_eq!(sequence, 59);
+    assert_eq!(embedded, 13);
+    assert_eq!(stay, 11);
+    assert_eq!(mov, 7);
+    assert_eq!(animate, 8);
+    assert_eq!(sequence, 77);
     assert_eq!(select, 0);
 }
 
 #[test]
 fn real_actions_border_types() {
-    // asset-report §3-2: 明示 BorderType 23 定義（Floor 19 / Wall 2 / Ceiling 2）。
     // 設計補正 design §1.8(g)（Java BorderedAction.java L24/L40-48 逐語）:
     // 属性省略 = None（border 無効）で、省略時 Floor への折り畳みは廃止。
-    // 省略 69 定義（Fall/Jump/Dragged 等の床スナップ不要アクション）は None にパースされる。
+    // 省略した定義（Fall/Jump/Dragged 等の床スナップ不要アクション）は None にパースされる。
     let cfg = real_actions();
     let (mut floor, mut wall, mut ceiling, mut none) = (0usize, 0usize, 0usize, 0usize);
     for def in cfg.actions.values() {
@@ -295,18 +293,12 @@ fn real_actions_border_types() {
             None => none += 1,
         }
     }
-    // 明示 Floor 19 箇所: conf/actions.xml L11 Stand / L17 Walk / L26 Run / L35 Dash /
-    // L46 Sit / L52 SitAndLookUp / L58 SitAndLookAtMouse / L67 SitAndSpinHeadAction /
-    // L80 SitWithLegsUp / L86 SitWithLegsDown / L92 SitAndDangleLegs / L103 Sprawl /
-    // L109 Creep / L180 WalkWithIe / L189 RunWithIe / L198 ThrowIe /
-    // L221 Bouncing / L228 Tripping / L718 HitGround
-    assert_eq!(floor, 19, "明示 BorderType=\"Floor\" の定義数");
-    // L142 GrabWall / L148 ClimbWall
-    assert_eq!(wall, 2, "明示 BorderType=\"Wall\" の定義数");
+    assert_eq!(floor, 23, "明示 BorderType=\"Floor\" の定義数");
+    assert_eq!(wall, 3, "明示 BorderType=\"Wall\" の定義数");
     // L121 GrabCeiling / L127 ClimbCeiling
     assert_eq!(ceiling, 2, "明示 BorderType=\"Ceiling\" の定義数");
     assert_eq!(
-        none, 69,
+        none, 88,
         "BorderType 省略の定義数（= None・Floor 折り畳みなし）"
     );
     // 明示指定の実例（行番号は conf/actions.xml）
@@ -333,20 +325,20 @@ fn real_actions_border_types() {
 }
 
 #[test]
-fn real_actions_animations_39_and_poses_133() {
+fn real_actions_animations_and_poses() {
     let cfg = real_actions();
     let mut anims = Vec::new();
     for def in cfg.actions.values() {
         collect_animations(def, &mut anims);
     }
-    assert_eq!(anims.len(), 39, "Animation 総数");
+    assert_eq!(anims.len(), 48, "Animation 総数");
     assert_eq!(
         anims.iter().filter(|a| a.condition.is_some()).count(),
-        10,
+        14,
         "Condition 付き Animation 数"
     );
     let poses = all_poses(&cfg);
-    assert_eq!(poses.len(), 133, "Pose 総数");
+    assert_eq!(poses.len(), 149, "Pose 総数");
     // 全 Pose が必須属性（Image/ImageAnchor/Velocity/Duration）を持ってパース済み
     for pose in &poses {
         assert!(
@@ -391,10 +383,10 @@ fn real_actions_pose_fields_spot_check() {
 }
 
 #[test]
-fn real_actions_actionreference_count_198() {
+fn real_actions_actionreference_count() {
     let cfg = real_actions();
     let total: usize = cfg.actions.values().map(count_refs).sum();
-    assert_eq!(total, 198, "ActionReference 総数（ネスト含む）");
+    assert_eq!(total, 296, "ActionReference 総数（ネスト含む）");
 }
 
 /// 同梱 conf/actions.xml は `Sound` 属性を 1 件も使わない（#36 の効果音配線で
@@ -481,7 +473,7 @@ fn real_actions_embedded_classes() {
             );
         }
     }
-    assert_eq!(embedded, 12);
+    assert_eq!(embedded, 13);
     match find_action(&cfg, "Look") {
         ActionDef::Embedded { class, .. } => {
             assert_eq!(class, "com.group_finity.mascot.action.Look");
@@ -920,14 +912,14 @@ fn real_actions_climb_along_wall_nan_targetx() {
 // =====================================================================
 
 #[test]
-fn real_behaviors_load_with_57_behaviors() {
+fn real_behaviors_load_with_unique_names() {
     let cfg = real_behaviors();
     let walked = walk_behaviors(&cfg);
-    assert_eq!(walked.len(), 57, "Behavior 総数（Group 内含む）");
+    assert_eq!(walked.len(), 75, "Behavior 総数（Group 内含む）");
     let mut names: Vec<&str> = walked.iter().map(|(_, b)| b.name.as_str()).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 57, "Behavior 名は一意");
+    assert_eq!(names.len(), 75, "Behavior 名は一意");
 }
 
 #[test]
@@ -1718,16 +1710,15 @@ fn parsed_expressions_are_evaluable_via_public_api() {
 // タスク #7b: Loop 属性（Sequence/Select）と IsTurn 属性（Animation）のパース
 // =====================================================================
 
-/// 資産 actions.xml の Loop 属性 55 箇所が ActionDef::{Sequence,Select}.is_loop に
+/// 資産 actions.xml の Loop 属性が ActionDef::{Sequence,Select}.is_loop に
 /// パースされる。Dragged は Loop="true"・Fall は "false"（資産 L315/L303）。
 #[test]
-fn real_actions_loop_parsed_55_total_with_dragged_true_fall_false() {
-    // ファイル内の Loop= 総数（asset-report §3-2・55 箇所）
+fn real_actions_loop_parsed_with_dragged_true_fall_false() {
     let text = std::fs::read_to_string(conf_path("actions.xml")).unwrap();
     assert_eq!(
         text.matches("Loop=").count(),
-        55,
-        "資産の Loop 属性は 55 箇所"
+        57,
+        "入れ子を含む Loop 属性の総数"
     );
 
     let cfg = real_actions();
@@ -1742,8 +1733,8 @@ fn real_actions_loop_parsed_55_total_with_dragged_true_fall_false() {
         loop_total += 1;
     }
     assert_eq!(
-        loop_total, 59,
-        "全 Sequence/Select 定義が Loop（明示 55 + 省略 4）と無関係なく is_loop を持つ"
+        loop_total, 77,
+        "名前付き Sequence/Select 定義の総数（Loop 省略時を含む）"
     );
 
     match find_action(&cfg, "Dragged") {

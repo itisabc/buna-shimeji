@@ -1,6 +1,7 @@
 use crate::config::script::{EvalError, EvalValue, Variable};
 use crate::config::{Animation, VarMap};
 use crate::mascot::behavior::ActionError;
+use crate::mascot::motion::Motion;
 use crate::mascot::{EnvironmentView, Mascot, MascotContext};
 
 /// アクションの共通状態。
@@ -11,6 +12,7 @@ pub(super) struct Base {
     /// 注入変数と式評価キャッシュ。
     pub vars: crate::config::script::Variables,
     start_time: i32,
+    motion: Option<Motion>,
 }
 
 impl Base {
@@ -23,7 +25,12 @@ impl Base {
             animations,
             vars,
             start_time: 0,
+            motion: None,
         }
+    }
+
+    pub(super) fn read_motion(&mut self) {
+        self.motion = self.text_attr("Motion").as_deref().and_then(Motion::parse);
     }
 
     /// アクションの相対時刻。
@@ -162,6 +169,9 @@ impl Base {
         mascot: &Mascot,
         env: &dyn EnvironmentView,
     ) -> Result<bool, ActionError> {
+        if self.motion.is_some() && self.animations.is_empty() {
+            return Ok(false);
+        }
         let within = self.get_time(mascot) < self.get_duration(mascot, env)?;
         Ok(within && self.is_effective(mascot, env)?)
     }
@@ -282,6 +292,10 @@ impl Base {
         env: &dyn EnvironmentView,
     ) -> Result<(), ActionError> {
         let rel = self.get_time(mascot);
+        let motion = self
+            .motion
+            .map(|m| m.sample(rel, mascot.scale()))
+            .unwrap_or_default();
         let anim = self.get_animation(mascot, env)?.ok_or_else(|| {
             ActionError::Eval(EvalError {
                 expr: "(Animation)".to_string(),
@@ -290,7 +304,7 @@ impl Base {
             })
         })?;
         if let Some(pose) = crate::mascot::animation::animation_pose_at(anim, rel) {
-            crate::mascot::animation::apply_pose(pose, mascot);
+            crate::mascot::animation::apply_pose_with_motion(pose, mascot, motion);
         }
         Ok(())
     }

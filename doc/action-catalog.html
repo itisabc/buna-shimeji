@@ -77,9 +77,9 @@
 
 <div class="summary-grid">
   <div class="summary-card full">
-    <div class="num">15 種</div>
-    <div class="label"><strong>資産で使用 → フル実装</strong>（Java 逐語移植・期待値焼き込みテスト）<br>
-    資産 actions.xml が実際に参照する 10 クラス + Type 系 5 種</div>
+    <div class="num">16 種</div>
+    <div class="label"><strong>資産で使用 → フル実装</strong>（Rust 独自の壁キックを含む）<br>
+    資産 actions.xml が実際に参照する 11 クラス + Type 系 5 種</div>
   </div>
   <div class="summary-card stub">
     <div class="num">17 種</div>
@@ -117,7 +117,7 @@ Rust 版では全種類を enum で定義する必要があるため、資産外
       <td>アクション継続不可能（地面/境界を失った、窓が消えた等）。捕まえると BehaviorRunner が「Fall（落下）」へ切り替える</td></tr>
 </table>
 
-<h2>A. 資産で使用 — フル実装 15 種（#7b で Java 逐語移植）</h2>
+<h2>A. 資産で使用 — フル実装 16 種</h2>
 
 <h3 style="font-size:1.02rem; margin:20px 0 8px;">A-1. Type 系（actions.xml の Type 属性で直接使う・5 種）</h3>
 <table>
@@ -126,25 +126,25 @@ Rust 版では全種類を enum で定義する必要があるため、資産外
     <td class="name"><code>Stay</code><div class="inh">BorderedAction 継承</div><span class="badge b-type">Type</span><span class="badge b-asset">資産内</span></td>
     <td>その場でじっとアニメ再生。座る・佇む・眠るなど</td>
     <td>境界属性がある場合はそこから外れた瞬間に LostGround → 落下へ切り替え。アニメは <code>Condition</code> 条件一致の最初の 1 枚を使う</td>
-    <td><code>Sit</code> / <code>Sleep</code> / <code>FallOnKnee</code> 等 10 定義</td>
+    <td><code>Sit</code> / <code>Sprawl</code> / <code>PropUp</code> 等 11 定義</td>
   </tr>
   <tr>
     <td class="name"><code>Move</code><div class="inh">BorderedAction 継承</div><span class="badge b-type">Type</span><span class="badge b-asset">資産内</span></td>
     <td>目標座標へ歩く。歩きアニメを循環再生</td>
     <td><code>TargetX</code>/<code>TargetY</code>（既定=制限なし）へ向かって移動。ポーズ自身の <code>Velocity</code> で実際に動く。目標の方向へ自動で向き直り（向きが変わる瞬間は <code>IsTurn</code> アニメを再生）。到達時に飛び越えていたら目標へクランプ（overshoot 補正）。境界から外れたら LostGround</td>
-    <td><code>Walk</code> / <code>RunWithIE</code> 等の土台</td>
+    <td><code>Walk</code> / <code>Run</code> / <code>SlideDown</code> 等 7 定義</td>
   </tr>
   <tr>
     <td class="name"><code>Animate</code><div class="inh">BorderedAction 継承</div><span class="badge b-type">Type</span><span class="badge b-asset">資産内</span></td>
     <td>アニメを 1 回通しで再生（境界に沿って）</td>
     <td>Stay とほぼ同型だが「Duration で区切ったアニメ再生」が主目的。境界から外れたら LostGround</td>
-    <td><code>Parachute</code> / <code>SitOnIe</code> 等の土台・5 定義</td>
+    <td><code>Tripping</code> / <code>SideHop</code> / <code>RollAcross</code> 等 8 定義</td>
   </tr>
   <tr>
     <td class="name"><code>Sequence</code><div class="inh">ComplexAction 継承</div><span class="badge b-type">Type</span><span class="badge b-asset">資産内</span></td>
     <td>複数の動きを順番に連続実行</td>
-    <td>子（<code>Reference</code> で他アクション参照 / Inline で直接定義）を先頭から順に。全部終わったら次の行動へ。<code>Loop="true"</code> なら最後まで行ったら先頭へ戻る（<strong>資産 55 箇所で使用・Dragged は true</strong>）。子参照に渡した属性（例: <code>Condition</code>）は参照先へ引き継がれ、確率分岐（Tripping の 5% 転倒）が成立する</td>
-    <td><code>StandUp</code> / <code>Fall</code> / <code>WalkAlongWorkAreaFloor</code> 等 59 定義（最多）</td>
+    <td>子（<code>ActionReference</code> で他アクション参照 / Inline で直接定義）を先頭から順に。全部終わったら次の行動へ。<code>Loop="true"</code> なら最後まで行ったら先頭へ戻る。腕立て伏せと反復横跳びでは <code>Duration</code> で反復時間を制限する。<code>Condition</code> で確率分岐もできる（居眠りからの二度寝など）。</td>
+    <td><code>StandUp</code> / <code>Fall</code> / <code>DozeOff</code> 等 77 定義（最多）</td>
   </tr>
   <tr>
     <td class="name"><code>Select</code><div class="inh">Sequence 同一</div><span class="badge b-type">Type</span><span class="badge b-asset">資産内</span></td>
@@ -154,7 +154,7 @@ Rust 版では全種類を enum で定義する必要があるため、資産外
   </tr>
 </table>
 
-<h3 style="font-size:1.02rem; margin:20px 0 8px;">A-2. Embedded クラス（actions.xml が Class= で参照・10 種）</h3>
+<h3 style="font-size:1.02rem; margin:20px 0 8px;">A-2. Embedded クラス（actions.xml が Class= で参照・11 種）</h3>
 <table>
   <tr><th style="width:120px">クラス</th><th style="width:150px">予想される動き</th><th>詳細・主な属性</th><th style="width:210px">資産での使用例</th></tr>
   <tr>
@@ -174,6 +174,12 @@ Rust 版では全種類を enum で定義する必要があるため、資産外
     <td>目標へ放物線でジャンプ（窓から飛び降り等）</td>
     <td><code>TargetX</code>/<code>TargetY</code>/<code>VelocityParam</code>（既定 20.0）。目標へ向かう放物線速度を毎 tick 計算し <code>VelocityX</code>/<code>VelocityY</code> 変数としてアニメに注入。目標距離が速度以下になったら目標座標へスナップ</td>
     <td><code>JumpFromLeftWall</code> / <code>JumpFromIE</code> 等</td>
+  </tr>
+  <tr>
+    <td class="name"><code>WallKickClimb</code><span class="badge b-core">Embedded</span><span class="badge b-asset">資産内</span></td>
+    <td>画面端と窓の間を蹴り上がり、窓上に座る</td>
+    <td><code>mascot.canWallKick</code> で開始可能かを判定。<code>ClimbPhase</code> は助走 0、跳躍 1、掴まり 2、着座 3。対象窓が変わると中断。</td>
+    <td><code>WallKickClimb</code></td>
   </tr>
   <tr>
     <td class="name"><code>Fall</code><div class="inh">ActionBase 継承</div><span class="badge b-core">Embedded</span><span class="badge b-asset">資産内</span></td>

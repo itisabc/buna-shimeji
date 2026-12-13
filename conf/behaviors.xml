@@ -2,6 +2,8 @@
 <Mascot xmlns="http://www.group-finity.com/Mascot" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:schemaLocation="http://www.group-finity.com/Mascot Mascot.xsd">
 
+    <Constant Name="BreedingFrequencyBase" Value="1855"/>
+
     <BehaviorList>
         <!-- ALWAYS REQUIRED -->
         <Behavior Name="ChaseMouse" Frequency="0" Hidden="true">
@@ -56,6 +58,15 @@
                 </NextBehaviorList>
             </Behavior>
 
+            <Behavior Name="DozeOff" Toggleable="true" Frequency="65"/>
+            <Behavior Name="Sunbathe" Toggleable="true" Frequency="35"/>
+            <Behavior Name="PushUps" Toggleable="true" Frequency="25"/>
+            <Behavior Name="SleepBreathing" Toggleable="true" Frequency="30"/>
+            <Behavior Name="SoftLanding" Toggleable="true" Frequency="20"/>
+            <Behavior Name="BigStretch" Toggleable="true" Frequency="35"/>
+            <Behavior Name="Shiver" Toggleable="true" Frequency="20"/>
+            <Behavior Name="AirRoll" Toggleable="true" Frequency="20"/>
+            <Behavior Name="ChargeJump" Toggleable="true" Frequency="25"/>
             <Behavior Name="SplitIntoTwo" Toggleable="true" Frequency="50" Condition="#{mascot.totalCount &lt; 50}"/>
         </Condition>
 
@@ -74,6 +85,14 @@
 
         <!-- On Work Area Floor -->
         <Condition Condition="#{mascot.environment.workArea.bottomBorder.isOn(mascot.anchor)}">
+            <Behavior Name="HopInPlace" Toggleable="true" Frequency="30"/>
+            <Behavior Name="SideSteps" Toggleable="true" Frequency="20"/>
+            <Behavior Name="Stroll" Toggleable="true" Frequency="55"/>
+            <Behavior Name="ChangeOfMind" Toggleable="true" Frequency="30"/>
+            <Behavior Name="SprintAndTrip" Toggleable="true" Frequency="20"/>
+            <Behavior Name="SlipDownWall" Toggleable="true" Frequency="40"/>
+            <Behavior Name="KickOffWall" Toggleable="true" Frequency="25"/>
+            <Behavior Name="WallKickClimb" Toggleable="true" Frequency="30" Condition="#{mascot.canWallKick}"/>
             <Behavior Name="WalkAlongWorkAreaFloor" Toggleable="true" Frequency="100" Hidden="true"/>
             <Behavior Name="RunAlongWorkAreaFloor" Toggleable="true" Frequency="100" Hidden="true"/>
             <Behavior Name="CrawlAlongWorkAreaFloor" Toggleable="true" Frequency="10">
@@ -110,6 +129,7 @@
 
         <!-- On Top of IE -->
         <Condition Condition="#{mascot.environment.activeIE.topBorder.isOn(mascot.anchor)}">
+            <Behavior Name="PeekOverEdge" Toggleable="true" Frequency="60"/>
             <Behavior Name="WalkAlongIECeiling" Toggleable="true" Frequency="100" Hidden="true"/>
             <Behavior Name="RunAlongIECeiling" Toggleable="true" Frequency="100" Hidden="true"/>
             <Behavior Name="CrawlAlongIECeiling" Toggleable="true" Frequency="10" Hidden="true">

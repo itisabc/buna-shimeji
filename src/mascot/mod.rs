@@ -5,6 +5,7 @@ pub mod animation;
 mod appearance;
 pub mod behavior;
 pub mod env;
+pub mod motion;
 pub mod rng;
 
 use std::sync::Arc;
@@ -372,6 +373,9 @@ impl EvalContext for MascotContext<'_> {
     fn boolean(&self, path: &str) -> Option<bool> {
         match path {
             "mascot.lookRight" => Some(self.snapshot.look_right),
+            "mascot.canWallKick" => {
+                Some(action::wall_kick::route(self.env, self.snapshot.anchor).is_some())
+            }
             _ if is_env_path(path) => {
                 match resolve_env_path(self.env, self.snapshot.anchor, path) {
                     Some(EnvValue::Boolean(b)) => Some(b),
@@ -555,6 +559,8 @@ impl Mascot {
         self.behavior = None;
         if let Some(runner) = behavior {
             behavior::set_behavior_and_init(runner, self, env, table, factory, rng)?;
+        } else {
+            self.set_motion(Default::default());
         }
         Ok(())
     }

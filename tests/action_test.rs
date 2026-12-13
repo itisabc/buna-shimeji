@@ -85,6 +85,39 @@ fn looping_action_stops_when_no_child_can_run() {
 }
 
 #[test]
+fn motion_without_a_pose_skips_only_the_missing_leaf_not_the_sequence() {
+    let cfg = actions_config(vec![(
+        "Seq",
+        ActionDef::Sequence {
+            attrs: attrs(&[("Motion", "Roll")]),
+            border: None,
+            animations: vec![],
+            is_loop: false,
+            children: vec![
+                SequenceChild::Inline(Box::new(ActionDef::Stay {
+                    attrs: attrs(&[("Motion", "Breathe")]),
+                    border: None,
+                    animations: vec![],
+                })),
+                SequenceChild::Inline(Box::new(ActionDef::Stay {
+                    attrs: VarMap::new(),
+                    border: None,
+                    animations: vec![anim(None, false, vec![pose("x.png", (0, 0), (2, 0), 5)])],
+                })),
+            ],
+        },
+    )]);
+    let mut seq = build_action(&cfg, "Seq", &VarMap::new(), 1.0).unwrap();
+    let env = SynthEnv::new();
+    let mut rng = FakeRng::repeated(0.5, 1);
+    let mut m = mascot_at((100, 500));
+    seq.init(&mut m, &env, &mut rng).unwrap();
+    assert!(seq.has_next(&mut m, &env, &mut rng).unwrap());
+    seq.next(&mut m, &env, &mut rng).unwrap();
+    assert_eq!(m.anchor(), (102, 500));
+}
+
+#[test]
 fn looping_child_can_succeed_on_a_second_random_draw_without_moving() {
     let env = SynthEnv::new();
     *env.draws.borrow_mut() = vec![0.1, 0.9];

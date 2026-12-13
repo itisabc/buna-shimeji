@@ -28,6 +28,12 @@ impl Bordered {
         }
     }
 
+    fn pose(attrs: VarMap, animations: Vec<Animation>) -> Bordered {
+        let mut bordered = Self::new(attrs, animations);
+        bordered.base.read_motion();
+        bordered
+    }
+
     pub(super) fn init_common(
         &mut self,
         mascot: &Mascot,
@@ -89,7 +95,7 @@ pub(super) struct AnimateAction {
 impl AnimateAction {
     pub(super) fn new(attrs: VarMap, animations: Vec<Animation>) -> AnimateAction {
         AnimateAction {
-            bordered: Bordered::new(attrs, animations),
+            bordered: Bordered::pose(attrs, animations),
         }
     }
 }
@@ -258,7 +264,7 @@ pub(super) struct StayAction {
 impl StayAction {
     pub(super) fn new(attrs: VarMap, animations: Vec<Animation>) -> StayAction {
         StayAction {
-            bordered: Bordered::new(attrs, animations),
+            bordered: Bordered::pose(attrs, animations),
         }
     }
 }

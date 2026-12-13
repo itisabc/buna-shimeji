@@ -118,6 +118,18 @@
     </complexType>
 
     <complexType name="ActionParameters" abstract="true">
+        <attribute name="Motion">
+            <simpleType>
+                <restriction base="string">
+                    <enumeration value="Breathe"/>
+                    <enumeration value="Land"/>
+                    <enumeration value="Stretch"/>
+                    <enumeration value="Shiver"/>
+                    <enumeration value="Roll"/>
+                    <enumeration value="Jump"/>
+                </restriction>
+            </simpleType>
+        </attribute>
         <attribute name="Duration" type="tns:ScriptableInt">
             <annotation>
                 <documentation>
