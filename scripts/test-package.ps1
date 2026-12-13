@@ -32,7 +32,7 @@ try {
     $argsForPackage = @('-NoProfile','-File',"$tree/scripts/package.ps1",'-SkipBuild','-OutputDir',$dest)
     $bytes = [IO.File]::ReadAllBytes($exe)
     $machine = [BitConverter]::ToInt32($bytes, 0x3c) + 4
-    [BitConverter]::GetBytes([uint16]0x014c).CopyTo($bytes, $machine)
+    [BitConverter]::GetBytes([uint16]0xAA64).CopyTo($bytes, $machine)
     [IO.File]::WriteAllBytes($candidate, $bytes)
     & powershell.exe @argsForPackage
     if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $dest)) { throw 'Non-x64 executable was not rejected before staging' }
