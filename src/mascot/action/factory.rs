@@ -1,42 +1,13 @@
-//! XML 資産駆動の [`BehaviorFactory`] 実装（design §1.10(f)・handoff glue ⑦）。
-//!
-//! Java 対応: `Configuration.buildAction` は actions.xml から `ActionBuilder` を
-//! 選びアクションを組み立てる。本プロジェクトではその役割を [`build_action`] /
-//! [`build_def`] が担っており、[`XmlBehaviorFactory`] は [`BehaviorFactory`] の
-//! その消費先実装である（`BehaviorTable::build_behavior_direct` など app 側の
-//! 構築経由を全てこの 1 実装へ集約する）。
-//!
-//! check_references 実無効化（design §1.10(f)・handoff ⑦）: imageset.rs の
-//! `check_references` が検出した欠落参照アニメ
-//! ([`DisabledAnimation`](crate::render::imageset::DisabledAnimation)) を、
-//! 構築時に **1 回だけ** [`ActionsConfig`] から除去して保持する（= Reload 素材
-//! [`ReloadMaterial`](crate::app::reload::ReloadMaterial) の
-//! `disabled_animations` の消費先）。以後の全構築はそのフィルタ済み定義経由で
-//! 行われるため、Sequence 内 Ref 子（actions 内参照）にも自然に伝播する。
-//! build 毎のフィルタリングは行わない（構築時 1 回のみ・オブジェクト毎に
-//! フィルタコストを払わないため）。
-//!
-//! per-set 定義集合（#32）: set ごとに `Actions.xml` を持つ資産（デレマスしめじ
-//! v1.9 等）では **同名 Action でも内容が異なる**（例: `Stand` の参照画像が set
-//! ごとに違う）ため、1 個の [`ActionsConfig`] では全 set を賄えない。
-//! [`XmlBehaviorFactory::from_sets`] が set 名 → 定義集合を登録し、
-//! [`BehaviorFactory::set_image_set`]（[`BehaviorTable::build_behavior_direct`] が
-//! 構築直前にマスコットの image set 名を注入する）で選択する。
-//! スコープ未設定 / 未知 set は既定集合へフォールバックする。
-//!
-//! 構築契約（Java 逐語踏襲・action/mod.rs 参照）:
-//! - Ref 子: 既存 `build_action` 経由 =「参照先 attrs + Ref 側 attrs」の
-//!   Ref 側優先マージ（Java ActionRef.buildAction L113-126）
-//! - Inline 子: 既存 `build_def` 経由 = 空パラメータ（Java createActions
-//!   L445-455 `buildAction(Map.of())`）
+//! 画像セットごとの XML 定義を使う [`BehaviorFactory`]。
+//! 欠落参照のあるアニメは定義から一度だけ除去し、子アクションも同じ定義を使う。
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::{ActionsConfig, SequenceChild, VarMap};
+use crate::config::{ActionsConfig, SequenceChild};
 use crate::mascot::behavior::{Action, BehaviorError, BehaviorFactory};
 
-use super::{build_action, build_def};
+use super::build::build_child;
 
 /// XML 資産駆動の BehaviorFactory。
 /// 構築時に disabled 該当アニメを除去済みの定義集合（set 名 → 集合）を保持し、
@@ -50,9 +21,7 @@ pub struct XmlBehaviorFactory {
     default: Arc<ActionsConfig>,
     /// 現在の構築スコープ（[`BehaviorFactory::set_image_set`] が更新する）。
     current: Option<String>,
-    /// 構築時 scale（[`scale_pose`](crate::render::imageset::scale_pose) 適用用・
-    /// Java AnimationBuilder L206-211 相当）。[`BehaviorFactory::set_scale`] で
-    /// 更新され、`build_action` 呼び出し時に全ポーズへ適用される。初期値は 1.0。
+    /// [`BehaviorFactory::set_scale`] で更新し、構築時に全ポーズへ適用する。
     scale: f64,
 }
 
@@ -117,12 +86,6 @@ impl BehaviorFactory for XmlBehaviorFactory {
     }
 
     fn build_action(&mut self, child: &SequenceChild) -> Result<Box<dyn Action>, BehaviorError> {
-        let actions = self.scoped_actions();
-        match child {
-            // Ref 子: 既存 build_action 経由（Ref 側 attrs 優先マージ込み）
-            SequenceChild::Ref { name, attrs } => build_action(actions, name, attrs, self.scale),
-            // Inline 子: 既存 build_def 直経由（空パラメータ・Java Map.of() 逐語）
-            SequenceChild::Inline(def) => build_def(actions, def, &VarMap::new(), self.scale),
-        }
+        build_child(self.scoped_actions(), child, self.scale)
     }
 }

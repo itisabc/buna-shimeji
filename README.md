@@ -132,13 +132,13 @@ blacklist = []
 ```powershell
 cargo build --release   # リリースビルド
 cargo run --release     # 実行（exe と同じ場所に conf/ と img/ が必要）
-cargo test              # 単体テスト
+cargo test --locked     # 単体・統合テスト（同梱 XML を使った動作確認を含む）
 ```
 
 Windows Arm64 版の ZIP は `.\scripts\package.ps1 -Architecture arm64` で作成します。
 必要なビルドツールと検証手順は[配布とリリース](doc/releasing.md)を参照してください。
 
-実装済み機能の一覧は [`doc/feature-status.md`](doc/feature-status.md) を参照してください。
+実装済み機能と Windows での動作確認結果は[機能対応表](doc/feature-status.md)を参照してください。
 
 ## 対応環境・既知の制限
 

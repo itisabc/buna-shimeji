@@ -112,7 +112,7 @@ pub fn apply_pose(pose: &Pose, mascot: &mut Mascot) {
     mascot.set_sound(pose.sound.clone(), pose.volume);
 
     let look_right = mascot.look_right();
-    match mascot.image_set.frame(&pose.image) {
+    match mascot.image_set().frame(&pose.image) {
         Some(frame) => {
             let width = frame.width as i32;
             let center = if look_right {

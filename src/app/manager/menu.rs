@@ -46,19 +46,11 @@ impl Manager {
             // Java L528: boolean behaviorEnabled =
             //   config.isBehaviorEnabled(behaviorName, this)
             let enabled = BehaviorTable::is_behavior_enabled(row, image_set_name, env);
-            if !row.toggleable {
-                // Java L529-547: behaviorEnabled && !contains("/") → setBehaviorMenu
-                if enabled {
-                    menu.selectable.push(row.name.clone());
-                }
-            } else {
-                // Java L549-556: isBehaviorToggleable → allowedBehaviorsMenu に
-                // (displayName, behaviorEnabled) で追加
+            if row.toggleable {
                 menu.toggleable.push((row.name.clone(), enabled));
-                // L529: toggleable && 有効 は selectable にも出る
-                if enabled {
-                    menu.selectable.push(row.name.clone());
-                }
+            }
+            if enabled {
+                menu.selectable.push(row.name.clone());
             }
         }
         menu

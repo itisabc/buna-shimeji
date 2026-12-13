@@ -1,33 +1,8 @@
-//! Mascot コア — Java `Mascot`（.tmp/java-ref/Mascot.java）相当。
-//!
-//! 構造は設計の最適形（design.md §1.5/§1.6）: Java の singleton・EDT・ReadWriteLock を
-//! 排除し、環境・乱数・行動表・ファクトリはメソッド引数で注入する（Manager が所有）。
-//! ロジックは Java を仕様として逐語移植する:
-//! - tick（L613-656）: `isAnimating()`（L997-999 = animating && !paused）かつ
-//!   behavior 有りのとき behavior.next() を 1 回呼び time++（L613-625・behavior
-//!   無しでは time は進まない）
-//! - setImage（L835-862）: 同値 no-op / prev 更新 / needs_repaint = true
-//! - getBounds（L910-918）: anchor - image.center の矩形。image 無しは直前の非 null
-//!   画像から復元
-//! - dispose（L713-730）: animating = false + affordances クリア + remove_pending
-//!   （Manager への削除反映は次 tick・#8）
-//!
-//! Phase 1 の意図的な範囲外（doc 開示）:
-//! - (C) Hotspot の contains 判定 / isBehaviorEnabled（behavior.rs 注記）— 資産 hotspot
-//!   0 件のため placeholder。実装は #7/#9
-//! - affordances は デレマスしめじ v1.9 資産が使用する（Java ActionBase の
-//!   `Affordance` 属性放送・ScanMove の探索対象）。broadcast は action 側で実装済み
-//! - ScanMove 到達時の自分自身の Behavior 差し替えは
-//!   [`Mascot::request_affordance_arrival`] に要求を積み、Manager がループ後に反映する
-//!   （Java `ScanMove.tick` の `mascot.setBehavior(...)` 即時呼び出しとの
-//!   意図的差異・design §1.10 記録）
-//! - image_anchor() は flip 調整済み center を返す（flip 前値は #8 renderer glue が
-//!   flip フラグと併用して復元）
-//! - needs_repaint のクリア（Java apply 相当）とウィンドウ描画は #8 renderer glue
-//! - 効果音実体・DebugWindow・setPaused のトレイ通知は #9
+//! 個体ごとの状態と行動遷移。環境・行動表・乱数は Manager が所有する。
 
 pub mod action;
 pub mod animation;
+mod appearance;
 pub mod behavior;
 pub mod env;
 pub mod rng;
@@ -36,7 +11,7 @@ use std::sync::Arc;
 
 use crate::config::script::{EvalContext, Variables};
 use crate::render::imageset::ImageSet;
-use crate::tint::{hsl_to_rgb, TintMode, TintStyle};
+use appearance::Appearance;
 use behavior::{BehaviorError, BehaviorFactory, BehaviorRunner, BehaviorTable};
 use env::{
     is_env_path, resolve_env_is_on, resolve_env_path, AreaSlot, AreaState, CursorState, EnvValue,
@@ -421,15 +396,8 @@ impl EvalContext for MascotContext<'_> {
     }
 }
 
-/// マスコット 1 体（Java `Mascot` 相当）。
-/// behavior の実行に必要な環境・行動表・ファクトリ・乱数はメソッド引数で受け取り、
-/// Mascot は保持しない（design.md §1.5: 所有は Manager）。
 pub struct Mascot {
-    image_set_name: String,
-    /// 不変の画像セット（design.md §1.5: 不変データのみ Arc 共有）。
-    /// animation.rs の apply_pose からフレームを引くため crate 内公開。
-    pub(crate) image_set: Arc<ImageSet>,
-    image_set_changed: bool,
+    appearance: Appearance,
     /// 実行中の Behavior（Java `Mascot.behavior` 相当）。
     /// 遷移の take/put-back を behavior.rs からも行うため crate 内公開。
     pub(crate) behavior: Option<BehaviorRunner>,
@@ -439,15 +407,10 @@ pub struct Mascot {
     animating: bool,
     paused: bool,
     dragging: bool,
-    needs_repaint: bool,
     total_count: i32,
     variables: Variables,
-    image: Option<ImageState>,
-    prev_image: Option<ImageState>,
     cursor: Option<(i32, i32)>,
     sound: Option<String>,
-    /// 保留音の音量（XML `Volume`）。Java は Clip へ焼き込むため Mascot は持たないが、
-    /// Rust は音声実体が未接続で音名と対で運ぶ必要がある（design §1.10 (z-12)）。
     sound_volume: f32,
     affordances: Vec<String>,
     hotspots: Vec<Hotspot>,
@@ -463,10 +426,6 @@ pub struct Mascot {
     /// action は resolver / 他 set の table に触れないため要求を積む
     /// （Java `Transform.transform` L44-54 相当・意図的差異）。
     transform_request: Option<TransformRequest>,
-    /// set 宣言で決まる色づけの見せ方（`TintStyle::default()` = 色づけなし）。
-    tint: TintStyle,
-    /// 色相の位相（度・0..360）。`rotate > 0` のとき tick ごとに進む。
-    tint_hue: f32,
 }
 
 impl Mascot {
@@ -478,9 +437,7 @@ impl Mascot {
         anchor: (i32, i32),
     ) -> Self {
         Mascot {
-            image_set_name: image_set_name.into(),
-            image_set,
-            image_set_changed: false,
+            appearance: Appearance::new(image_set_name.into(), image_set),
             behavior: None,
             anchor,
             look_right: false,
@@ -488,11 +445,8 @@ impl Mascot {
             animating: true,
             paused: false,
             dragging: false,
-            needs_repaint: true,
             total_count: 1,
             variables: Variables::new(),
-            image: None,
-            prev_image: None,
             cursor: None,
             sound: None,
             sound_volume: 0.0,
@@ -502,8 +456,6 @@ impl Mascot {
             pinned_window: None,
             affordance_arrival: None,
             transform_request: None,
-            tint: TintStyle::default(),
-            tint_hue: 0.0,
         }
     }
 
@@ -521,12 +473,7 @@ impl Mascot {
         if !self.is_animating() {
             return;
         }
-        // 色相の位相を進める（1 tick = 40ms）。rotate == 0 の個体は静止色なので
-        // needs_repaint も立てない（従来どおり画像変化時のみ再描画）。
-        if self.tint.rotate != 0.0 {
-            self.tint_hue = (self.tint_hue + self.tint.rotate * TICK_SECONDS).rem_euclid(360.0);
-            self.needs_repaint = true;
-        }
+        self.advance_tint();
         // take/put-back: next 内の遷移は self.behavior を直接差し替えるため、
         // 遷移済みなら take した古い runner は破棄する。
         let Some(mut runner) = self.behavior.take() else {
@@ -601,20 +548,12 @@ impl Mascot {
         factory: &mut dyn BehaviorFactory,
         rng: &mut dyn Rng,
     ) -> Result<(), BehaviorError> {
-        match behavior {
-            Some(runner) => {
-                // Java L963: this.behavior = behavior（旧 runner は置き換え = 破棄）。
-                // 破棄してから init することで、init 中の遷移がなければ新 runner が
-                // set_behavior_and_init 内で代入される（旧 runner を保持したままでは
-                // 「none なら代入」の guard により新 runner が捨てられていた）。
-                self.behavior = None;
-                behavior::set_behavior_and_init(runner, self, env, table, factory, rng)
-            }
-            None => {
-                self.behavior = None;
-                Ok(())
-            }
+        // 初期化中に別の行動へ遷移できるよう、古い行動を先に外す。
+        self.behavior = None;
+        if let Some(runner) = behavior {
+            behavior::set_behavior_and_init(runner, self, env, table, factory, rng)?;
         }
+        Ok(())
     }
 
     /// 実行中の Behavior 名（Java getBehavior の name 部分相当）。
@@ -627,21 +566,10 @@ impl Mascot {
         self.anchor
     }
 
-    /// アンカー更新（Java setAnchor + `Mascot.apply` L661-690 の位置反映）。
-    ///
-    /// Java `apply` は 2 層構造: 位置（bounds）は needsRepaint と無関係に
-    /// 「窓 bounds と mascot bounds に差分があれば setBounds する」（L678-682）を
-    /// 毎 tick 行い、needsRepaint は画像の再描画（L683-696）のみに使う。Rust 版は
-    /// 窓位置反映も needs_repaint 経由で行うため、anchor 変化時に needs_repaint
-    /// を立てる（画像固定の移動フレームで窓移動がスキップされる実機バグの修正・
-    /// 「bounds 差分 → setBounds」の観察等価）。
-    /// 同値呼び出しは Java の bounds 同値スキップ（差分無しで setBounds しない）の
-    /// 観察等価として needs_repaint を一切変えない（立てない・既に立った要求は
-    /// 消さない）。
     pub fn set_anchor(&mut self, anchor: (i32, i32)) {
         if self.anchor != anchor {
             self.anchor = anchor;
-            self.needs_repaint = true;
+            self.set_needs_repaint(true);
         }
     }
 
@@ -703,91 +631,6 @@ impl Mascot {
     /// Java setCursorPosition L1320-1332（カーソル描画更新は renderer glue）。
     pub fn set_cursor_position(&mut self, cursor: Option<(i32, i32)>) {
         self.cursor = cursor;
-    }
-
-    pub fn image(&self) -> Option<&ImageState> {
-        self.image.as_ref()
-    }
-
-    /// 現在画像のアンカー（flip 調整済み center）。Java は prevImageAnchor を使うが
-    /// ここでは現在画像の center を返す。flip 前値は #8 renderer glue が
-    /// flip フラグと併用して復元する。
-    pub fn image_anchor(&self) -> Option<(i32, i32)> {
-        self.image.as_ref().map(|state| state.center)
-    }
-
-    /// Java setImage L835-862 逐語: 同値（ImageState PartialEq）は no-op、
-    /// 異値は prev 更新（None のときは prev 保持）+ needs_repaint = true。
-    pub fn set_image(&mut self, image: Option<ImageState>) {
-        if self.image == image {
-            return;
-        }
-        if let Some(new_image) = &image {
-            self.prev_image = Some(new_image.clone());
-        }
-        self.image = image;
-        self.needs_repaint = true;
-    }
-
-    /// 現在のバウンディング矩形（Java getBounds L910-918 逐語）。
-    /// image が None のときは直前の非 null 画像（prev）から復元する。
-    /// どちらも無い場合は None（Java は 0 サイズ矩形を返すが、描画対象が無いことを
-    /// 伝えるため None にする・テスト契約）。
-    pub fn get_bounds(&self) -> Option<Rect> {
-        let state = self.image.as_ref().or(self.prev_image.as_ref())?;
-        let left = self.anchor.0 - state.center.0;
-        let top = self.anchor.1 - state.center.1;
-        Some(Rect {
-            left,
-            top,
-            right: left + state.width as i32,
-            bottom: top + state.height as i32,
-        })
-    }
-
-    /// 再描画要否（Java needsRepaint）。クリア（apply 相当）は #8 renderer glue。
-    pub fn needs_repaint(&self) -> bool {
-        self.needs_repaint
-    }
-
-    /// 再描画要否フラグをクリアする（Java `Mascot.apply` L693-696 の
-    /// `needsRepaint = false` 相当・Manager.apply_all glue から呼ばれる・#8）。
-    pub fn clear_needs_repaint(&mut self) {
-        self.needs_repaint = false;
-    }
-
-    /// 再描画要否フラグを設定する。
-    pub fn set_needs_repaint(&mut self, needs_repaint: bool) {
-        self.needs_repaint = needs_repaint;
-    }
-
-    /// set の宣言（または出現時に確定した色）の見せ方と、出現時の位相を設定する
-    /// （Manager が spawn / Reload / Transform 時に注入）。位相は**出現時に決まる**ので、
-    /// 宣言の `Start` を書いていない set は Manager が抽選した値を渡す。
-    pub fn set_tint_style(&mut self, tint: TintStyle, start_hue: f32) {
-        self.tint_hue = start_hue.rem_euclid(360.0);
-        self.tint = tint;
-    }
-
-    /// 現在の色相の位相（度・0..360）。
-    pub fn tint_hue(&self) -> f32 {
-        self.tint_hue
-    }
-
-    /// この個体の色（描画の乗算係数）。`None` = 色づけなし（[`TintMode::Off`]）で、
-    /// 描画サイトが [`crate::render::SpriteDraw::tint`] へそのまま渡す。
-    pub fn tint_rgb(&self) -> Option<[u8; 3]> {
-        match self.tint.mode {
-            TintMode::Off => None,
-            _ => Some(hsl_to_rgb(self.tint_hue, self.tint.sat, self.tint.lum)),
-        }
-    }
-
-    /// この個体のグローの α 倍率（0..=255）。`0` = グローなし。
-    /// 色は [`Mascot::tint_rgb`] と同じものを使う（描画サイトが
-    /// [`crate::render::SpriteDraw::glow`] へ渡す）。
-    pub fn tint_glow(&self) -> u8 {
-        self.tint.glow_alpha()
     }
 
     /// リソース解放 + Manager からの削除依頼（Java dispose L713-730 のうち
@@ -857,44 +700,6 @@ impl Mascot {
         self.total_count = total_count;
     }
 
-    pub fn image_set_name(&self) -> &str {
-        &self.image_set_name
-    }
-
-    /// Reload・変身時に画像セットを付け替える。ポーズ名が同じでも新しい画素を描く必要がある。
-    pub fn rebind_image_set(
-        &mut self,
-        image_set_name: impl Into<String>,
-        image_set: Arc<ImageSet>,
-    ) {
-        self.image_set_changed |= !Arc::ptr_eq(&self.image_set, &image_set);
-        self.image_set_name = image_set_name.into();
-        self.image_set = image_set;
-    }
-
-    /// 前回の描画以降に別の画像セットに付け替わったかを取り出す。
-    pub fn take_image_set_changed(&mut self) -> bool {
-        std::mem::take(&mut self.image_set_changed)
-    }
-
-    /// 保持中の画像セットへの参照（Arc の deref・Reload (#9d) の差し替え観測点）。
-    pub fn image_set(&self) -> &ImageSet {
-        &self.image_set
-    }
-
-    /// 保持中の画像セットの [`Arc`] clone（不変データ共有・design.md §1.5）。
-    /// bin / glue 側（描画・Reload 系）から参照を持つための取得点。
-    pub fn image_set_arc(&self) -> Arc<ImageSet> {
-        Arc::clone(&self.image_set)
-    }
-
-    /// 保持中の画像セットの解決済み scale（Java `Mascot.getScaling()` /
-    /// `ImagePairs.getScaling()` 相当）。action の init は env ではなくこの値を
-    /// 参照する（per-set scale を行動・物理へ反映・Reload 後の rebind にも追随）。
-    pub fn scale(&self) -> f64 {
-        self.image_set.scale
-    }
-
     pub fn sound(&self) -> Option<&str> {
         self.sound.as_deref()
     }
@@ -904,9 +709,6 @@ impl Mascot {
         self.sound_volume
     }
 
-    /// Java `Pose.apply` L30 の `setSound` 相当。`None` は保留音なし（Java の null）。
-    /// 音量は Java では Clip へ焼き込まれるが、Rust は音声実体が未接続のため
-    /// 音名と対で保持し、再生要求（[`EnvironmentView::play_sound`]）で運ぶ。
     pub fn set_sound(&mut self, sound: Option<String>, volume: f32) {
         self.sound = sound;
         self.sound_volume = volume;

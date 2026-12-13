@@ -1,10 +1,4 @@
-//! Manager のピン（ドロップした窓の最前面固定）状態機械（design-review #1 の分割）。
-//!
-//! Java に対応クラスは無く、#30 の追加機能（design §1.10 (z) 追補 30-4〜30-13）。
-//! pin の真実は `Environment.pinned` が持ち、Manager は各 Mascot のミラーを同期して
-//! holder を特定する（[`Manager::unpin_pinned_window`] / [`Manager::pinned_holder`] /
-//! [`Manager::reconcile_pin`]）。保持者の落下 clamp と窓追従は
-//! [`Manager::clamp_holder_to_pinned_window`] / [`Manager::follow_pinned_window_bottom`]。
+//! ドロップした窓の最前面固定。個体の添字は削除で変わるので窓 ID で保持者を追跡する。
 
 use super::Manager;
 use crate::app::environment::PinnedWindow;
@@ -13,7 +7,7 @@ use crate::mascot::{EnvironmentView, Mascot, Rng};
 
 /// #30 item 4: 下端掴み 3 種（behaviors.xml L138-143）かどうか。
 /// 保持者の落下 clamp で「既に下端掴みなら再遷移しない」判定に使う。
-pub(super) fn is_bottom_behavior(name: Option<&str>) -> bool {
+fn is_bottom_behavior(name: Option<&str>) -> bool {
     matches!(
         name,
         Some("ClimbIEBottom") | Some("GrabIEBottomLeftWall") | Some("GrabIEBottomRightWall")
@@ -23,7 +17,7 @@ pub(super) fn is_bottom_behavior(name: Option<&str>) -> bool {
 /// タスク #30-9(C): ピン保持中に飛び降り系行動（窓外へ落下し 30-8b で pin を
 /// 解除してしまう）を、同系統の「飛び降りない」行動へ差し替える写像。
 /// 対象外（縁伝い・下端掴み・安全行動自身など）は None を返す（冪等）。
-pub(super) fn pin_safe_replacement(name: Option<&str>) -> Option<&'static str> {
+fn pin_safe_replacement(name: Option<&str>) -> Option<&'static str> {
     match name {
         Some("JumpFromLeftEdgeOfIE") => Some("SitOnTheLeftEdgeOfIE"),
         Some("JumpFromRightEdgeOfIE") => Some("SitOnTheRightEdgeOfIE"),
@@ -182,25 +176,40 @@ impl Manager {
         true
     }
 
-    /// #30 item 4: 保持マスコットの落下 clamp。tick 後、anchor が pin 窓 W の水平
-    /// 範囲内かつ下端以深（`anchor.y >= W.bottom`）なら `(anchor.x, W.bottom)` に補正し、
-    /// 水平位置に応じた下端掴み行為へ強制遷移する。Allowed 判定は意図的に bypass する
-    /// （明示ユーザー操作・design item 4）。既に下端掴み 3 種なら再遷移しない。
-    pub(super) fn clamp_holder_to_pinned_window(
+    /// 保持者が窓の下端を掴んだ後に落ちた場合だけ、全個体の更新後に解除する。
+    pub(super) fn update_holder(
         mascot: &mut Mascot,
         pin: PinnedWindow,
+        has_clung: &mut bool,
         table: &BehaviorTable,
         env: &dyn EnvironmentView,
         factory: &mut dyn BehaviorFactory,
         rng: &mut dyn Rng,
-    ) {
+    ) -> bool {
+        if let Some(safe) = pin_safe_replacement(mascot.behavior_name()) {
+            match table.build_behavior_direct(safe, factory, mascot) {
+                Ok(runner) => {
+                    log::info!(target: super::LOG_TARGET, "pin guard: replacing jump behavior with `{safe}` (Allowed bypass)");
+                    if let Err(err) = mascot.set_behavior(Some(runner), env, table, factory, rng) {
+                        log::error!(target: super::LOG_TARGET, "pin guard: failed to set behavior `{safe}`: {err}");
+                    }
+                }
+                Err(err) => {
+                    log::error!(target: super::LOG_TARGET, "pin guard: failed to build behavior `{safe}`: {err}")
+                }
+            }
+        }
+        if is_bottom_behavior(mascot.behavior_name()) {
+            *has_clung = true;
+            return false;
+        }
+        if *has_clung && matches!(mascot.behavior_name(), Some("Fall" | "Thrown")) {
+            return true;
+        }
         let (x, y) = mascot.anchor();
         let window = pin.rect;
         if x < window.left || x > window.right || y < window.bottom {
-            return;
-        }
-        if is_bottom_behavior(mascot.behavior_name()) {
-            return;
+            return false;
         }
         mascot.set_anchor((x, window.bottom));
         let midpoint = window.left + (window.right - window.left) / 2;
@@ -220,5 +229,6 @@ impl Manager {
             }
             Err(err) => log::error!("pin clamp: failed to build behavior `{name}`: {err}"),
         }
+        false
     }
 }
