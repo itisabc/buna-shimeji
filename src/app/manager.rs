@@ -268,6 +268,8 @@ impl Manager {
     }
 
     pub fn dispose_all(&mut self) {
+        self.added.clear();
+        self.environment.drain_spawns();
         self.mascots.iter_mut().rev().for_each(Mascot::dispose);
     }
 

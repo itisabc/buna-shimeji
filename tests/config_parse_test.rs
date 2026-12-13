@@ -966,13 +966,42 @@ fn real_behaviors_validate_required_ok() {
 }
 
 #[test]
-fn real_behaviors_have_no_toggleable_flags() {
-    // 資産 behaviors.xml には Toggleable 属性が 0 件（asset-report・BehaviorBuilder.java
-    // L169-176 省略時 false）→ 全 Behavior の toggleable は false
+fn bundled_optional_behaviors_can_be_disabled_but_required_ones_cannot() {
     let cfg = real_behaviors();
     for (_, def) in walk_behaviors(&cfg) {
-        assert!(!def.toggleable, "Behavior {} の toggleable", def.name);
+        let required = matches!(
+            def.name.as_str(),
+            "Fall" | "Thrown" | "Dragged" | "ChaseMouse"
+        );
+        assert_eq!(def.toggleable, !required, "{}", def.name);
     }
+}
+
+#[test]
+fn nested_next_behavior_conditions_evaluate_as_a_conjunction() {
+    let path = temp_conf(
+        "nested_next",
+        r##"<Mascot><BehaviorList>
+        <Behavior Name="Walk" Frequency="1"><NextBehaviorList Add="false">
+          <Condition Condition="${true}">
+            <BehaviorReference Name="A" Frequency="1" Condition="#{1 &lt; 2}"/>
+            <BehaviorReference Name="B" Frequency="1" Condition="#{false}"/>
+          </Condition>
+          <Condition Condition="#{false}">
+            <BehaviorReference Name="C" Frequency="1" Condition="${true}"/>
+          </Condition>
+        </NextBehaviorList></Behavior></BehaviorList></Mascot>"##,
+    );
+    let result = parse_behaviors(&path);
+    std::fs::remove_file(path).unwrap();
+    let cfg = result.unwrap();
+    let next = walk_behaviors(&cfg)[0].1.next.as_ref().unwrap();
+    let values: Vec<_> = next
+        .references
+        .iter()
+        .map(|r| eval_parsed_bool(&MockCtx::new(), r.condition.as_ref().unwrap(), &[]))
+        .collect();
+    assert_eq!(values, [true, false, false]);
 }
 
 #[test]

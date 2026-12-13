@@ -84,10 +84,9 @@ pub fn apply_tray_command(
             manager.unpin_pinned_window();
         }
         TrayCommand::SetAllowed(kind, value) => {
-            settings.allowed.set(kind, value);
-            // design §3-11: トグル状態は conf/settings.toml に即時永続化。
-            // 保存失敗でもトグル適用は続行する（panic しない）
-            if let Err(err) = Settings::save(&context.conf_dir.join("settings.toml"), settings) {
+            if let Err(err) =
+                settings.set_allowed(&context.conf_dir.join("settings.toml"), kind, value)
+            {
                 log::error!(target: LOG_TARGET, "failed to save settings.toml: {err}");
             }
             match kind {

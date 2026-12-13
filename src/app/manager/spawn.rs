@@ -80,16 +80,12 @@ impl Manager {
     }
 
     pub(super) fn reset_tint(&mut self, index: usize) {
-        let mascot = &mut self.mascots[index];
-        let style = self
-            .set_tints
-            .get(mascot.image_set_name())
-            .copied()
-            .unwrap_or_default();
-        apply_tint(mascot, style, self.rng.as_mut());
+        let set = self.mascots[index].image_set_name().to_owned();
+        let style = self.resolve_tint(&set, None);
+        apply_tint(&mut self.mascots[index], style, self.rng.as_mut());
     }
 
-    fn spawn_style(&mut self, set: &str, color: Option<PaletteColor>) -> TintStyle {
+    fn resolve_tint(&mut self, set: &str, color: Option<PaletteColor>) -> TintStyle {
         let declared = self.set_tints.get(set).copied().unwrap_or_default();
         if let Some(color) = color {
             return declared.with_color(&color);
@@ -103,7 +99,7 @@ impl Manager {
         match draw_allowed_color(palette, self.rng.as_mut()) {
             Some(color) => declared.with_color(color),
             None => {
-                log::warn!(target: LOG_TARGET, "no allowed colour to draw for `{set}`: spawning without a colour");
+                log::warn!(target: LOG_TARGET, "no allowed colour to draw for `{set}`: using no colour");
                 TintStyle::default()
             }
         }
@@ -125,7 +121,7 @@ impl Manager {
             return;
         };
 
-        let style = self.spawn_style(&request.image_set_name, request.tint);
+        let style = self.resolve_tint(&request.image_set_name, request.tint);
         let mut mascot = Mascot::new(request.image_set_name, image_set, request.anchor);
         mascot.set_look_right(request.look_right);
         apply_tint(&mut mascot, style, self.rng.as_mut());

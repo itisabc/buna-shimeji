@@ -55,6 +55,141 @@ use shimeji::mascot::env::{
 };
 use shimeji::mascot::{EnvironmentView, EvalSnapshot, MascotContext, Rect};
 
+#[test]
+fn bundled_fall_reaches_stand_on_a_shared_floor_in_either_monitor_order() {
+    use shimeji::app::reload::load_materials;
+    use shimeji::mascot::{action::factory::XmlBehaviorFactory, rng::JavaRandom, Mascot};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let set = load_materials(&root.join("conf"), &root.join("img"), &Default::default())
+        .unwrap()
+        .into_iter()
+        .find(|s| s.name == "Shimeji")
+        .unwrap();
+    let mut factory = XmlBehaviorFactory::from_sets([(set.name.clone(), set.actions)]);
+    let mut env = SynthEnv::dual_stacked();
+    for _ in 0..2 {
+        let mut rng = JavaRandom::new(42);
+        let mut m = Mascot::new(&set.name, set.image_set.clone(), (960, 1079));
+        let runner = set
+            .table
+            .build_behavior_direct("Fall", &mut factory, &m)
+            .unwrap();
+        m.set_behavior(Some(runner), &env, &set.table, &mut factory, &mut rng)
+            .unwrap();
+        for _ in 0..14 {
+            m.tick(&env, &set.table, &mut factory, &mut rng);
+        }
+        assert_eq!(m.anchor(), (960, 1080));
+        assert_eq!(m.image().unwrap().image_ref, "shime1.png");
+        assert!(!m.remove_pending());
+        env.screens.reverse();
+        env.work_areas.reverse();
+    }
+}
+
+#[test]
+fn falling_crosses_monitor_seams_only_when_multiscreen_is_enabled() {
+    use shimeji::mascot::action::{create, ActionKind};
+    use shimeji::mascot::rng::JavaRandom;
+    use shimeji::mascot::Mascot;
+    use shimeji::render::imageset::ImageSet;
+    let images = std::sync::Arc::new(ImageSet {
+        name: "A".into(),
+        frames: Default::default(),
+        warnings: vec![],
+        scale: 1.0,
+    });
+    for (mut env, from, vx, vy, stopped, crossed) in [
+        (
+            SynthEnv::dual_stacked(),
+            (960, 1079),
+            0,
+            2,
+            (960, 1080),
+            (960, 1081),
+        ),
+        (
+            SynthEnv::dual_stacked(),
+            (960, 1081),
+            0,
+            2,
+            (960, 1083),
+            (960, 1083),
+        ),
+        (
+            SynthEnv::dual_side_by_side(),
+            (1921, 500),
+            -2,
+            0,
+            (1920, 500),
+            (1919, 500),
+        ),
+        (
+            SynthEnv::dual_side_by_side(),
+            (1919, 500),
+            2,
+            0,
+            (1920, 500),
+            (1921, 500),
+        ),
+        (
+            SynthEnv::dual_side_by_side(),
+            (1918, 500),
+            2,
+            0,
+            (1920, 500),
+            (1920, 500),
+        ),
+    ] {
+        for reverse in [false, true] {
+            if reverse {
+                env.screens.reverse();
+                env.work_areas.reverse();
+            }
+            for enabled in [false, true] {
+                env.multiscreen = enabled;
+                let mut mascot = Mascot::new("A", images.clone(), from);
+                let animation = shimeji::config::Animation {
+                    condition: None,
+                    is_turn: false,
+                    poses: vec![shimeji::config::Pose {
+                        image: "fall.png".into(),
+                        anchor: (0, 0),
+                        velocity: (0, 0),
+                        duration: 1,
+                        sound: None,
+                        volume: 0.0,
+                    }],
+                };
+                let attrs = [
+                    ("InitialVX", vx),
+                    ("InitialVY", vy),
+                    ("RegistanceX", 0),
+                    ("RegistanceY", 0),
+                    ("Gravity", 0),
+                ]
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_owned(),
+                        shimeji::config::script::Variable::parse(&v.to_string()),
+                    )
+                })
+                .collect();
+                let mut fall = create(ActionKind::Fall, &attrs, vec![animation], 1.0).unwrap();
+                let mut rng = JavaRandom::new(1);
+                fall.init(&mut mascot, &env, &mut rng).unwrap();
+                fall.next(&mut mascot, &env, &mut rng).unwrap();
+                assert_eq!(mascot.anchor(), if enabled { crossed } else { stopped });
+                assert_eq!(
+                    fall.has_next(&mut mascot, &env, &mut rng).unwrap(),
+                    enabled || from.1 > 1080
+                );
+            }
+        }
+    }
+}
+
 // =====================================================================
 // 合成モニタ状態の test-double（design §1.7(g): test-double EnvironmentView）
 // =====================================================================

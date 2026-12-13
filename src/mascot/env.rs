@@ -292,7 +292,7 @@ pub fn resolve_work_area(env: &dyn EnvironmentView, anchor: (i32, i32)) -> AreaS
 /// - work area 辺は `!ignoreSeparator || isScreen*` を満たすときのみ返す
 ///   （getFloor L224 / getCeiling L181 / getWall L266）。スクリプト isOn 経路は
 ///   Java 無引数オーバーロード相当で `ignore_separator = false`（L156 / L198 / L242）、
-///   Fall は `true` で呼ぶ前提（#7b）
+///   Fall は画面間移動が有効なときのみ境界を無視する
 /// - Wall の方向: activeIE は `lookRight ? 左辺 : 右辺`（L258）・work area は
 ///   `lookRight ? 右辺 : 左辺`（L264）と逆向き
 pub fn resolve_border(
@@ -302,7 +302,41 @@ pub fn resolve_border(
     look_right: bool,
     ignore_separator: bool,
 ) -> Option<BorderRef> {
-    let work_area_slot = resolve_work_area(env, point);
+    let mut work_area_slot = resolve_work_area(env, point);
+    if !ignore_separator && !env.multiscreen() {
+        // 共有辺は両画面に含まれる。着地後の式と行動も、落下時と同じ側の辺を使う。
+        let area = env.work_area_state(work_area_slot);
+        let (x, y) = point;
+        let inside = match kind {
+            BorderKind::Floor if y == area.top => Some((x, y.saturating_sub(1))),
+            BorderKind::Wall if look_right && x == area.left => Some((x.saturating_sub(1), y)),
+            BorderKind::Wall if !look_right && x == area.right => Some((x.saturating_add(1), y)),
+            _ => None,
+        };
+        if let Some((x, y)) = inside {
+            if let previous @ AreaSlot::WorkArea(_) = env.work_area_at(x, y) {
+                work_area_slot = previous;
+            }
+        }
+    }
+    resolve_border_in(
+        env,
+        kind,
+        point,
+        look_right,
+        ignore_separator,
+        work_area_slot,
+    )
+}
+
+pub(super) fn resolve_border_in(
+    env: &dyn EnvironmentView,
+    kind: BorderKind,
+    point: (i32, i32),
+    look_right: bool,
+    ignore_separator: bool,
+    work_area_slot: AreaSlot,
+) -> Option<BorderRef> {
     let work_area = env.work_area_state(work_area_slot);
     let active_ie = active_ie_effective(env, &work_area);
 

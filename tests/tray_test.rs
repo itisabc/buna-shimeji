@@ -863,6 +863,88 @@ fn assert_settings_eq(expected: &Settings, actual: &Settings) {
 /// Settings::default() = 6 トグル全て true（Java Settings.java L89-94）+
 /// 空 map + scales() accessor。
 #[test]
+fn tray_edits_only_the_selected_key_in_the_latest_settings() {
+    let home = TempHome::new("edit_while_running");
+    let (env, _) = single_monitor_env();
+    let mut manager = make_manager(env, table(vec![row("Walk", 100)]), ScriptedFactory::new());
+    let mut settings = Settings::default();
+    let context = make_apply_context(&home, &[]);
+    let path = home.settings_path();
+    let text = "[general]\nlanguage = 'ja'\n[allowed]\nsounds = true # custom\nthrowing = false\nother = 7\n";
+    std::fs::write(&path, text).unwrap();
+    apply_tray_command(
+        &mut manager,
+        &mut settings,
+        TrayCommand::SetAllowed(AllowedKind::Sounds, false),
+        &context,
+    );
+    let saved = Settings::load(&path).unwrap();
+    assert_eq!(saved.general.language, "ja");
+    assert!(!saved.allowed.sounds && !saved.allowed.throwing);
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(written.contains("# custom") && written.contains("other = 7"));
+    for other in [
+        "allowed = { throwing = false }",
+        "allowed.throwing = false",
+        "[general]\nlanguage = 'ja'",
+    ] {
+        std::fs::write(&path, other).unwrap();
+        apply_tray_command(
+            &mut manager,
+            &mut settings,
+            TrayCommand::SetAllowed(AllowedKind::Sounds, false),
+            &context,
+        );
+        let saved = Settings::load(&path).unwrap();
+        assert!(!saved.allowed.sounds);
+        assert_eq!(saved.allowed.throwing, other.contains("general"));
+    }
+    for invalid in [
+        "[incomplete",
+        "[allowed]\nsounds = 'yes'",
+        "[imagesets.scale]\nA = 0",
+        "allowed = [true, true, true, true, true, true, false]",
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        apply_tray_command(
+            &mut manager,
+            &mut settings,
+            TrayCommand::SetAllowed(AllowedKind::Sounds, true),
+            &context,
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        assert!(settings.allowed.sounds);
+    }
+}
+
+#[test]
+fn tray_does_not_truncate_settings_when_replacement_is_blocked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new("locked_settings");
+    let (env, _) = single_monitor_env();
+    let mut manager = make_manager(env, table(vec![row("Walk", 100)]), ScriptedFactory::new());
+    let mut settings = Settings::default();
+    let context = make_apply_context(&home, &[]);
+    let path = home.settings_path();
+    let original = "[allowed]\nsounds = true\n";
+    std::fs::write(&path, original).unwrap();
+    // 読み書きは許可し、置換だけをブロックする。
+    let _lock = std::fs::File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&path)
+        .unwrap();
+    apply_tray_command(
+        &mut manager,
+        &mut settings,
+        TrayCommand::SetAllowed(AllowedKind::Sounds, false),
+        &context,
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert!(!settings.allowed.sounds);
+}
+
+#[test]
 fn settings_default_is_all_true_with_empty_maps() {
     let settings = Settings::default();
     assert!(settings.allowed.breeding);

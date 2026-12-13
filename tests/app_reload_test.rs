@@ -1074,6 +1074,76 @@ fn changing_assets_invalidates_the_displayed_pose_even_with_the_same_name_and_si
     assert!(!mascot.take_image_set_changed());
 }
 
+#[test]
+fn unreadable_png_disables_the_referencing_animation() {
+    let assets = TempAssets::new("bad_png");
+    assets.write_valid_conf();
+    assets.write_conf("actions.xml", &actions_xml("bad.png"));
+    assets.write_png("A", "good.png", 8, 8);
+    std::fs::write(assets.img_dir().join("A/bad.png"), b"not a PNG").unwrap();
+    let materials = load_materials(&assets.conf_dir(), &assets.img_dir(), &HashMap::new()).unwrap();
+    assert_eq!(materials[0].disabled_animations.len(), 1);
+    assert_eq!(materials[0].disabled_animations[0].missing, ["bad.png"]);
+    assert!(
+        matches!(&materials[0].actions.actions["Walk"], ActionDef::Stay { animations, .. } if animations.is_empty())
+    );
+}
+
+#[test]
+fn dismiss_all_cancels_pending_add_and_spawn() {
+    let mut manager = Manager::new(
+        single_monitor_env(),
+        table(vec![row("Walk", 1)]),
+        Box::new(ScriptedFactory::new()),
+        unit_rng(),
+    );
+    manager.set_image_set_resolver(|name| Some(empty_image_set(name)));
+    manager.add(mascot_of_set("A", (10, 500)));
+    manager.request_spawn("A");
+    manager.dispose_all();
+    manager.tick(Instant::now());
+    assert_eq!(manager.count(), 0);
+    assert!(manager.should_exit());
+}
+
+#[test]
+fn reload_uses_only_allowed_random_colours_and_clears_an_empty_palette() {
+    let mut manager = make_manager_with_rng(
+        single_monitor_env(),
+        table(vec![row("Walk", 1)]),
+        ScriptedFactory::new(),
+        unit_rng(),
+    );
+    let images = empty_image_set("A");
+    manager.add(Mascot::new("A", images.clone(), (10, 500)));
+    manager.tick(Instant::now());
+    let material = |palette| {
+        material_with_palette(
+            "A",
+            images.clone(),
+            vec![row("Walk", 1)],
+            TintStyle {
+                mode: TintMode::Random,
+                start: StartPhase::Fixed(0.0),
+                ..Default::default()
+            },
+            palette,
+        )
+    };
+    manager.apply_all(Mascot::clear_needs_repaint);
+    manager.reload(vec![material(palette_allowed(&[
+        ("red", 0.0, false),
+        ("blue", 240.0, true),
+    ]))]);
+    assert_eq!(manager.count(), 1);
+    manager.apply_all(|m| {
+        assert_eq!(m.tint_hue(), 240.0);
+        assert!(m.needs_repaint());
+    });
+    manager.reload(vec![material(Palette::default())]);
+    manager.apply_all(|m| assert_eq!(m.tint_rgb(), None));
+}
+
 /// rebind は image_set_name と Arc<ImageSet> を付け替える。
 /// behavior / anchor / look_right / time / paused / dragging / needs_repaint は
 /// 一切不変。image_set() は差し替え後の Arc を deref して観測できる。

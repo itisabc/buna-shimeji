@@ -25,7 +25,7 @@ use crate::config::{
 };
 use crate::mascot::behavior::BehaviorTable;
 use crate::render::imageset::{
-    available_refs, check_references, enumerate_sets, DisabledAnimation, ImageSet, ImagesetError,
+    check_references, enumerate_sets, DisabledAnimation, ImageSet, ImagesetError,
 };
 
 /// actions ファイル名の候補（Java `Main.ACTIONS_FILENAMES` L62-64 逐語）。
@@ -131,11 +131,10 @@ pub enum MaterialError {
 ///    無ければ無色（[`TintConfig::default`]）。パース失敗は警告 + 無色で続行する
 /// 4. set 毎に [`ImageSet::load`]（`scales` に無い set は `None` = 等倍）→
 ///    失敗 set は warn ログ + スキップ（他は続行）
-/// 5. set 毎に [`available_refs`] + [`check_references`] で conf↔set 整合を検査し
+/// 5. set 毎にロード済みフレームと [`check_references`] で conf↔set 整合を検査し
 ///    `report.warnings` を warn ログ。`report.disabled`（欠落参照アニメ）は
 ///    [`ReloadMaterial::disabled_animations`] に記録し、同時に当該 set の
 ///    [`ActionsConfig`] から除去する（実無効化の適用・#10b-1）。
-///    refs 列挙の I/O 失敗 set も画像読み込み失敗に準じてスキップする
 /// 6. 行動表は set 毎に [`BehaviorTable::new`] で所有 copy する
 /// 7. 列挙順の [`Vec<ReloadMaterial>`] を返す（set 0 件 = Ok(空 Vec)）
 pub fn load_materials(
@@ -178,13 +177,7 @@ pub fn load_materials(
         };
 
         // 5. conf↔set 参照整合の警告出力 + 欠落参照アニメの実無効化
-        let refs = match available_refs(img_dir, &set) {
-            Ok(refs) => refs,
-            Err(err) => {
-                log::warn!("skipping image set `{set}`: failed to enumerate its images: {err}");
-                continue;
-            }
-        };
+        let refs: Vec<_> = image_set.frames.keys().cloned().collect();
         let report = check_references(&actions, &refs);
         for warning in &report.warnings {
             log::warn!("{warning}");

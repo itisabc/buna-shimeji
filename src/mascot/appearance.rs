@@ -43,6 +43,22 @@ impl Mascot {
         self.appearance.image.as_ref()
     }
 
+    pub fn set_look_right(&mut self, look_right: bool) {
+        if self.look_right == look_right {
+            return;
+        }
+        self.look_right = look_right;
+        if let Some(image) = self
+            .appearance
+            .image
+            .as_mut()
+            .or(self.appearance.previous.as_mut())
+        {
+            image.center.0 = image.width as i32 - image.center.0;
+        }
+        self.appearance.needs_repaint = true;
+    }
+
     /// 左右反転を適用した後のアンカー。
     pub fn image_anchor(&self) -> Option<(i32, i32)> {
         self.image().map(|state| state.center)
@@ -88,7 +104,10 @@ impl Mascot {
     }
 
     pub fn set_tint_style(&mut self, tint: TintStyle, start_hue: f32) {
-        self.appearance.tint_hue = start_hue.rem_euclid(360.0);
+        let hue = start_hue.rem_euclid(360.0);
+        self.appearance.needs_repaint |=
+            self.appearance.tint != tint || self.appearance.tint_hue != hue;
+        self.appearance.tint_hue = hue;
         self.appearance.tint = tint;
     }
 

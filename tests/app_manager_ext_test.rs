@@ -1086,6 +1086,11 @@ impl BehaviorFactory for TransformFactory {
                 }];
                 create(ActionKind::Transform, attrs, animations, 1.0)
             }
+            SequenceChild::Ref { name, .. } if name == "BadOffset" => {
+                let mut attrs = VarMap::new();
+                attrs.insert("X".into(), Variable::parse("${unknownOffset}"));
+                create(ActionKind::Offset, &attrs, vec![], 1.0)
+            }
             SequenceChild::Ref { .. } => Ok(Box::new(ScriptedAction {
                 has_next_true_times: usize::MAX,
                 has_next_calls: 0,
@@ -1157,6 +1162,41 @@ fn manager_applies_transform_switching_image_set_and_behavior() {
         Some("Arrived"),
         "変身先 set の TransformBehavior が構築される"
     );
+}
+
+#[test]
+fn transform_with_failed_offset_init_recovers_on_the_next_tick() {
+    let (env, _) = single_monitor_env();
+    let mut rng = fixed_rng(vec![0.0; 16]);
+    let mut factory = TransformFactory;
+    let base = table(vec![transform_row()]);
+    let mut mascot = mascot_of_set("SourceSet", (500, 500));
+    let runner = base
+        .build_behavior_direct("TransformMe", &mut factory, &mascot)
+        .unwrap();
+    mascot
+        .set_behavior(Some(runner), &env, &base, &mut factory, &mut *rng)
+        .unwrap();
+    let mut manager = Manager::new(env, base, Box::new(factory), rng);
+    manager.set_image_set_resolver(resolver_for(&["SourceSet", "TargetSet"]));
+    let BehaviorEntry::Single(mut arrived) = row("Arrived", 0) else {
+        unreachable!()
+    };
+    arrived.action = SequenceChild::Ref {
+        name: "BadOffset".into(),
+        attrs: VarMap::new(),
+    };
+    manager.set_behavior_table(
+        "TargetSet",
+        table(vec![BehaviorEntry::Single(arrived), row("Recovered", 100)]),
+    );
+    manager.add(mascot);
+    for _ in 0..3 {
+        manager.tick(Instant::now());
+    }
+    let state = snapshot(&mut manager);
+    assert_eq!(state[0].image_set, "TargetSet");
+    assert_eq!(state[0].behavior.as_deref(), Some("Recovered"));
 }
 
 /// 変身は Reload と同じ再解決を行う: **パレットを持たない set へ変身したら色が消える**

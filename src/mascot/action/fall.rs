@@ -32,11 +32,10 @@ impl FallAction {
 fn border_on(
     env: &dyn EnvironmentView,
     kind: BorderKind,
-    ignore_separator: bool,
     look_right: bool,
     anchor: (i32, i32),
 ) -> bool {
-    env::resolve_border(env, kind, anchor, look_right, ignore_separator).is_some()
+    env::resolve_border(env, kind, anchor, look_right, env.multiscreen()).is_some()
 }
 
 /// Fall と FallWithIE が共有する落下処理。
@@ -73,6 +72,8 @@ pub(super) fn fall_tick(
 
     let (anchor_x, anchor_y) = mascot.anchor();
     let look_right = mascot.look_right();
+    // 上向きの補助走査で、上のモニターの床に引き戻さない。
+    let origin = (!env.multiscreen()).then(|| env::resolve_work_area(env, mascot.anchor()));
     'outer: for i in 0..=dev {
         let x = anchor_x + dx * i / dev;
         let y = anchor_y + dy * i / dev;
@@ -82,7 +83,19 @@ pub(super) fn fall_tick(
             for j in -80..=0 {
                 let point = (x, y + j);
                 mascot.set_anchor(point);
-                if border_on(env, BorderKind::Floor, true, look_right, point) {
+                let on_floor = match origin {
+                    Some(slot) if point.1 < anchor_y => env::resolve_border_in(
+                        env,
+                        BorderKind::Floor,
+                        point,
+                        look_right,
+                        false,
+                        slot,
+                    )
+                    .is_some(),
+                    _ => border_on(env, BorderKind::Floor, look_right, point),
+                };
+                if on_floor {
                     break 'outer;
                 }
             }
@@ -90,7 +103,7 @@ pub(super) fn fall_tick(
             mascot.set_anchor((x, y));
         }
         let current = mascot.anchor();
-        if border_on(env, BorderKind::Wall, true, look_right, current) {
+        if border_on(env, BorderKind::Wall, look_right, current) {
             break;
         }
     }
@@ -136,8 +149,8 @@ impl Action for FallAction {
         let look_right = mascot.look_right();
         // 上昇中は床に接していても継続する。
         let up_or_not_floor =
-            self.velocity_y < 0.0 || !border_on(env, BorderKind::Floor, false, look_right, anchor);
-        Ok(up_or_not_floor && !border_on(env, BorderKind::Wall, false, look_right, anchor))
+            self.velocity_y < 0.0 || !border_on(env, BorderKind::Floor, look_right, anchor);
+        Ok(up_or_not_floor && !border_on(env, BorderKind::Wall, look_right, anchor))
     }
 
     fn next(

@@ -90,11 +90,7 @@ pub fn build_action(
     extra: &VarMap,
     scale: f64,
 ) -> Result<Box<dyn Action>, BehaviorError> {
-    let def = actions
-        .actions
-        .get(name)
-        .ok_or_else(|| BehaviorError::UnknownBehavior(name.to_string()))?;
-    build_def(actions, def, extra, scale)
+    Builder::new(actions, scale).named(name, extra)
 }
 
 pub(super) fn build_child(
@@ -102,68 +98,112 @@ pub(super) fn build_child(
     child: &SequenceChild,
     scale: f64,
 ) -> Result<Box<dyn Action>, BehaviorError> {
-    match child {
-        SequenceChild::Ref { name, attrs } => build_action(actions, name, attrs, scale),
-        SequenceChild::Inline(def) => build_def(actions, def, &VarMap::new(), scale),
-    }
+    Builder::new(actions, scale).child(child)
 }
 
-fn build_def(
-    actions: &ActionsConfig,
-    def: &ActionDef,
-    extra: &VarMap,
+struct Builder<'a> {
+    actions: &'a ActionsConfig,
     scale: f64,
-) -> Result<Box<dyn Action>, BehaviorError> {
-    let (attrs, border) = match def {
-        ActionDef::Embedded { attrs, border, .. }
-        | ActionDef::Stay { attrs, border, .. }
-        | ActionDef::Move { attrs, border, .. }
-        | ActionDef::Animate { attrs, border, .. }
-        | ActionDef::Sequence { attrs, border, .. }
-        | ActionDef::Select { attrs, border, .. } => (attrs, border),
-    };
-    let mut attrs = attrs.clone();
-    if let Some(border) = border {
-        let text = match border {
-            BorderType::Floor => "Floor",
-            BorderType::Wall => "Wall",
-            BorderType::Ceiling => "Ceiling",
-        };
-        attrs.insert("BorderType".to_string(), Variable::parse(text));
-    }
-    attrs.extend(
-        extra
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone())),
-    );
+    path: Vec<&'a ActionDef>,
+    count: usize,
+}
 
-    let (kind, animations) = match def {
-        ActionDef::Embedded {
-            class, animations, ..
-        } => (
-            fqn_to_kind(class).ok_or_else(|| BehaviorError::UnknownBehavior(class.clone()))?,
-            animations,
-        ),
-        ActionDef::Stay { animations, .. } => (ActionKind::Stay, animations),
-        ActionDef::Move { animations, .. } => (ActionKind::Move, animations),
-        ActionDef::Animate { animations, .. } => (ActionKind::Animate, animations),
-        ActionDef::Sequence {
-            is_loop, children, ..
+impl<'a> Builder<'a> {
+    fn new(actions: &'a ActionsConfig, scale: f64) -> Self {
+        Self {
+            actions,
+            scale,
+            path: Vec::new(),
+            count: 0,
         }
-        | ActionDef::Select {
-            is_loop, children, ..
-        } => {
-            let built_actions = children
+    }
+
+    fn named(&mut self, name: &str, attrs: &VarMap) -> Result<Box<dyn Action>, BehaviorError> {
+        let def = self
+            .actions
+            .actions
+            .get(name)
+            .ok_or_else(|| BehaviorError::UnknownBehavior(name.into()))?;
+        self.build_def(def, attrs)
+    }
+
+    fn child(&mut self, child: &'a SequenceChild) -> Result<Box<dyn Action>, BehaviorError> {
+        match child {
+            SequenceChild::Ref { name, attrs } => self.named(name, attrs),
+            SequenceChild::Inline(def) => self.build_def(def, &VarMap::new()),
+        }
+    }
+
+    fn build_def(
+        &mut self,
+        def: &'a ActionDef,
+        extra: &VarMap,
+    ) -> Result<Box<dyn Action>, BehaviorError> {
+        // XML の深さ制限だけでは、名前参照を展開した後の深さや大きさを制限できない。
+        if self.path.iter().any(|parent| std::ptr::eq(*parent, def)) {
+            return Err(BehaviorError::UnknownBehavior(
+                "cyclic action reference".into(),
+            ));
+        }
+        self.count += 1;
+        if self.path.len() >= 64 || self.count > 4096 {
+            return Err(BehaviorError::UnknownBehavior(
+                "action expansion limit exceeded".into(),
+            ));
+        }
+        let (attrs, border) = match def {
+            ActionDef::Embedded { attrs, border, .. }
+            | ActionDef::Stay { attrs, border, .. }
+            | ActionDef::Move { attrs, border, .. }
+            | ActionDef::Animate { attrs, border, .. }
+            | ActionDef::Sequence { attrs, border, .. }
+            | ActionDef::Select { attrs, border, .. } => (attrs, border),
+        };
+        let mut attrs = attrs.clone();
+        if let Some(border) = border {
+            let text = match border {
+                BorderType::Floor => "Floor",
+                BorderType::Wall => "Wall",
+                BorderType::Ceiling => "Ceiling",
+            };
+            attrs.insert("BorderType".to_string(), Variable::parse(text));
+        }
+        attrs.extend(
+            extra
                 .iter()
-                .map(|child| build_child(actions, child, scale))
-                .collect::<Result<_, _>>()?;
-            return Ok(Box::new(Complex::new(
-                attrs,
-                built_actions,
-                matches!(def, ActionDef::Sequence { .. }),
-                *is_loop,
-            )));
-        }
-    };
-    create_owned(kind, attrs, animations, scale)
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+
+        let (kind, animations) = match def {
+            ActionDef::Embedded {
+                class, animations, ..
+            } => (
+                fqn_to_kind(class).ok_or_else(|| BehaviorError::UnknownBehavior(class.clone()))?,
+                animations,
+            ),
+            ActionDef::Stay { animations, .. } => (ActionKind::Stay, animations),
+            ActionDef::Move { animations, .. } => (ActionKind::Move, animations),
+            ActionDef::Animate { animations, .. } => (ActionKind::Animate, animations),
+            ActionDef::Sequence {
+                is_loop, children, ..
+            }
+            | ActionDef::Select {
+                is_loop, children, ..
+            } => {
+                self.path.push(def);
+                let built_actions = children
+                    .iter()
+                    .map(|child| self.child(child))
+                    .collect::<Result<_, _>>()?;
+                self.path.pop();
+                return Ok(Box::new(Complex::new(
+                    attrs,
+                    built_actions,
+                    matches!(def, ActionDef::Sequence { .. }),
+                    *is_loop,
+                )));
+            }
+        };
+        create_owned(kind, attrs, animations, self.scale)
+    }
 }

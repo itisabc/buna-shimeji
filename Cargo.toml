@@ -32,6 +32,7 @@ tray-icon = "0.24"
 # 設定永続化（conf/settings.toml・タスク #9c）
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+toml_edit = "0.20"
 # エラー
 thiserror = "2"
 anyhow = "1"

@@ -163,10 +163,28 @@ fn action_error_to_behavior(err: ActionError) -> BehaviorError {
     }
 }
 
+impl Mascot {
+    // 子ごとに上限を設けるだけでは、入れ子や行動の再選択で処理量が掛け算になる。
+    pub(super) fn start_action(
+        &mut self,
+        action: &mut dyn Action,
+        env: &dyn EnvironmentView,
+        rng: &mut dyn Rng,
+    ) -> Result<bool, ActionError> {
+        if self.action_starts >= 4096 {
+            return Err(ActionError::Eval(EvalError {
+                expr: "Action".into(),
+                message: "too many action initializations in one tick".into(),
+            }));
+        }
+        self.action_starts += 1;
+        action.init(self, env, rng)?;
+        action.has_next(self, env, rng)
+    }
+}
+
 /// Behavior を代入して初期化する（Java Mascot.setBehavior L962-967 相当）。
-/// init 中に遷移が起きた場合は遷移先が既に mascot.behavior に入っているため
-/// 元の runner は破棄される。Java は代入→init の順だが、init 中に behavior を
-/// 読む実行経路が無いため init→代入の順で等価。
+/// 即完了した行動の遷移先も即完了しうるため、再帰せず同一 tick の遷移回数を制限する。
 pub(crate) fn set_behavior_and_init(
     mut runner: BehaviorRunner,
     mascot: &mut Mascot,
@@ -175,10 +193,19 @@ pub(crate) fn set_behavior_and_init(
     factory: &mut dyn BehaviorFactory,
     rng: &mut dyn Rng,
 ) -> Result<(), BehaviorError> {
-    let result = runner.init(mascot, env, table, factory, rng);
-    if mascot.behavior.is_none() {
-        mascot.behavior = Some(runner);
-    }
+    let result = loop {
+        match mascot.start_action(runner.action.as_mut(), env, rng) {
+            Ok(true) => break Ok(()),
+            Err(err) => break Err(action_error_to_behavior(err)),
+            Ok(false) => {}
+        }
+        match table.build_next_behavior(Some(&runner.name), mascot, env, factory, rng) {
+            Ok(next) => runner = next,
+            Err(err) => break Err(err),
+        }
+    };
+    // 変身など失敗しても個体を消さない経路で、次の tick に行動を再選択できるようにする。
+    mascot.behavior.get_or_insert(runner);
     result
 }
 
@@ -234,12 +261,8 @@ impl BehaviorRunner {
         factory: &mut dyn BehaviorFactory,
         rng: &mut dyn Rng,
     ) -> Result<(), BehaviorError> {
-        self.action
-            .init(mascot, env, rng)
-            .map_err(action_error_to_behavior)?;
-        if !self
-            .action
-            .has_next(mascot, env, rng)
+        if !mascot
+            .start_action(self.action.as_mut(), env, rng)
             .map_err(action_error_to_behavior)?
         {
             let next =

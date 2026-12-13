@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -166,28 +168,35 @@ pub struct Settings {
     pub interactive_windows: InteractiveWindowsSettings,
 }
 
-macro_rules! allowed_field {
-    ($allowed:expr, $kind:expr, $($borrow:tt)+) => {
-        match $kind {
-            AllowedKind::Breeding => $($borrow)+ $allowed.breeding,
-            AllowedKind::Transients => $($borrow)+ $allowed.transients,
-            AllowedKind::Transformation => $($borrow)+ $allowed.transformation,
-            AllowedKind::Throwing => $($borrow)+ $allowed.throwing,
-            AllowedKind::Sounds => $($borrow)+ $allowed.sounds,
-            AllowedKind::Multiscreen => $($borrow)+ $allowed.multiscreen,
-            AllowedKind::PinDroppedWindow => $($borrow)+ $allowed.pin_dropped_window,
+macro_rules! allowed_fields {
+    ($($kind:ident => $field:ident),+ $(,)?) => {
+        impl AllowedSettings {
+            pub(super) fn value(&self, kind: AllowedKind) -> bool {
+                match kind {
+                    $(AllowedKind::$kind => self.$field,)+
+                }
+            }
+
+            fn set(&mut self, kind: AllowedKind, value: bool) -> &'static str {
+                match kind {
+                    $(AllowedKind::$kind => {
+                        self.$field = value;
+                        stringify!($field)
+                    },)+
+                }
+            }
         }
     };
 }
 
-impl AllowedSettings {
-    pub(super) fn value(&self, kind: AllowedKind) -> bool {
-        *allowed_field!(self, kind, &)
-    }
-
-    pub(super) fn set(&mut self, kind: AllowedKind, value: bool) {
-        *allowed_field!(self, kind, &mut) = value;
-    }
+allowed_fields! {
+    Breeding => breeding,
+    Transients => transients,
+    Transformation => transformation,
+    Throwing => throwing,
+    Sounds => sounds,
+    Multiscreen => multiscreen,
+    PinDroppedWindow => pin_dropped_window,
 }
 
 // =====================================================================
@@ -307,6 +316,42 @@ impl Settings {
         Ok(())
     }
 
+    /// 起動後の手編集を失わないよう、トレイから変更したキーだけを最新のファイルに反映する。
+    pub(super) fn set_allowed(
+        &mut self,
+        path: &Path,
+        kind: AllowedKind,
+        value: bool,
+    ) -> anyhow::Result<()> {
+        let key = self.allowed.set(kind, value);
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let text = with_help(toml::to_string(self)?);
+                write_new(path, |file| file.write_all(text.as_bytes()))?;
+                return Ok(());
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let current: Settings = toml::from_str(&text)?;
+        current.validate_scales()?;
+        let mut doc = text.parse::<toml_edit::Document>()?;
+        if !doc.contains_key("allowed") {
+            doc["allowed"] = toml_edit::table();
+        }
+        let allowed = doc["allowed"]
+            .as_table_like_mut()
+            .ok_or_else(|| anyhow::anyhow!("expected an allowed table"))?;
+        let entry = allowed.entry(key).or_insert(toml_edit::Item::None);
+        let mut replacement = toml_edit::Value::from(value);
+        if let Some(previous) = entry.as_value() {
+            *replacement.decor_mut() = previous.decor().clone();
+        }
+        *entry = toml_edit::value(replacement);
+        replace_if_unchanged(path, &text, &doc.to_string())?;
+        Ok(())
+    }
+
     /// settings.toml を上書き保存する（Java Settings.java save L194-267 相当）。
     /// 出力は決定的（構造体フィールド順 + BTreeMap 辞書順）。
     /// [`with_help`] を通すため、説明コメントは保存のたびに付き直す。
@@ -325,7 +370,8 @@ impl Settings {
         if path.is_file() {
             return Ok(false);
         }
-        Self::save(path, &Self::default())?;
+        let text = with_help(toml::to_string(&Self::default())?);
+        write_new(path, |file| file.write_all(text.as_bytes()))?;
         Ok(true)
     }
 
@@ -333,4 +379,47 @@ impl Settings {
     pub fn scales(&self) -> &BTreeMap<String, f64> {
         &self.imagesets.scale
     }
+}
+
+fn write_new(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(path)?;
+    let result = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        fs::remove_file(path)?;
+    }
+    result
+}
+
+fn replace_if_unchanged(path: &Path, original: &str, updated: &str) -> io::Result<()> {
+    let path = path.canonicalize()?;
+    let temp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+    write_new(&temp, |file| file.write_all(updated.as_bytes()))?;
+    let result = (|| {
+        if fs::read_to_string(&path)? != original {
+            return Err(io::Error::other("settings changed while saving"));
+        }
+        fs::rename(&temp, &path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn failed_first_write_does_not_leave_partial_settings() {
+    let path = std::env::temp_dir().join(format!("shimeji-{}-partial.toml", std::process::id()));
+    let result = write_new(&path, |file| {
+        file.write_all(b"[allowed]\nsounds = ")?;
+        Err(io::Error::other("simulated write failure"))
+    });
+    assert!(result.is_err());
+    assert!(!path.exists());
 }

@@ -87,8 +87,8 @@ img/
 
 `conf/`・`img/` の資産は
 [DalekCraft2/Shimeji-Desktop](https://github.com/DalekCraft2/Shimeji-Desktop)
-（コミット `dea89528c10c066626a09609f0e742cbe6405a8d`）から取得し、
-内容を一切改変せずに同梱しています。
+（コミット `dea89528c10c066626a09609f0e742cbe6405a8d`）の資産をもとにしています。
+同梱の `conf/behaviors.xml` には、行動ごとに無効化できるよう `Toggleable` を追加しました。
 
 ## 設定（`conf/settings.toml`）
 
@@ -121,8 +121,11 @@ whitelist = []
 blacklist = []
 ```
 
-- 初回起動時に生成される `conf/settings.toml` には、上の説明がコメントとして入っています
-  （トレイでトグルを切り替えて保存されても説明は残ります）。
+- トレイから切り替えると、最新の `conf/settings.toml` の該当項目だけを更新します。
+  設定ファイルが壊れている場合は上書きせず、変更は実行中だけ有効になります。
+- `[disabled_behaviors]` は同梱の行動表を使うセットで、必須の `ChaseMouse`、`Fall`、
+  `Dragged`、`Thrown` を除く行動の通常の選択に適用されます。独自の行動表では
+  `Toggleable="true"` を指定した任意の行動が対象です。
 - 反映タイミング: `[allowed]` はトレイ操作なら即時（ファイルを編集した場合は次回起動時）、
   それ以外（`language` / `[disabled_behaviors]` / `[imagesets.scale]` / `[interactive_windows]`）は
   次回起動時です。色の宣言（`conf/<Set>/tint.xml`）はトレイの「Reload」で読み直します。

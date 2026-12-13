@@ -9,7 +9,7 @@ use crate::mascot::behavior::Action;
 pub(super) struct Complex {
     base: Base,
     actions: Vec<Box<dyn Action>>,
-    current_action: i32,
+    current_action: usize,
     is_sequence: bool,
     is_loop: bool,
 }
@@ -30,84 +30,35 @@ impl Complex {
         }
     }
 
-    fn set_current_action(
+    fn start_child(
         &mut self,
+        start: usize,
         mascot: &mut Mascot,
         env: &dyn EnvironmentView,
-        value: i32,
         rng: &mut dyn Rng,
-    ) -> Result<(), ActionError> {
+    ) -> Result<bool, ActionError> {
         let len = self.actions.len();
-        self.current_action = if self.is_loop {
-            value % len as i32
-        } else {
-            value
-        };
-        if self.base.base_has_next(mascot, env)? && (self.current_action as usize) < len {
-            let index = self.current_action as usize;
-            self.actions[index].init(mascot, env, rng)?;
+        self.current_action = len;
+        if len == 0 {
+            return Ok(false);
         }
-        Ok(())
-    }
-
-    fn seek(
-        &mut self,
-        mascot: &mut Mascot,
-        env: &dyn EnvironmentView,
-        rng: &mut dyn Rng,
-    ) -> Result<(), ActionError> {
-        if self.base.base_has_next(mascot, env)? {
-            while self.current_action < self.actions.len() as i32 {
-                let index = self.current_action as usize;
-                if self.actions[index].has_next(mascot, env, rng)? {
-                    break;
-                }
-                self.set_current_action(mascot, env, self.current_action + 1, rng)?;
+        // 座標や向きが同じでも、再初期化で乱数条件の結果が変わり得る。
+        let attempts = if self.is_loop {
+            len.max(256)
+        } else {
+            len - start
+        };
+        for step in 0..attempts {
+            if !self.base.base_has_next(mascot, env)? {
+                break;
+            }
+            let index = (start + step) % len;
+            if mascot.start_action(self.actions[index].as_mut(), env, rng)? {
+                self.current_action = index;
+                return Ok(true);
             }
         }
-        Ok(())
-    }
-
-    fn complex_init(
-        &mut self,
-        mascot: &mut Mascot,
-        env: &dyn EnvironmentView,
-        rng: &mut dyn Rng,
-    ) -> Result<(), ActionError> {
-        self.base.init(mascot);
-        if self.base.base_has_next(mascot, env)? {
-            self.set_current_action(mascot, env, 0, rng)?;
-            self.seek(mascot, env, rng)?;
-        }
-        Ok(())
-    }
-
-    fn sequence_has_next(
-        &mut self,
-        mascot: &mut Mascot,
-        env: &dyn EnvironmentView,
-        rng: &mut dyn Rng,
-    ) -> Result<bool, ActionError> {
-        if self.is_sequence {
-            self.seek(mascot, env, rng)?;
-        }
-        self.complex_has_next(mascot, env, rng)
-    }
-
-    fn complex_has_next(
-        &mut self,
-        mascot: &mut Mascot,
-        env: &dyn EnvironmentView,
-        rng: &mut dyn Rng,
-    ) -> Result<bool, ActionError> {
-        if !self.base.base_has_next(mascot, env)? {
-            return Ok(false);
-        }
-        if self.current_action < 0 || self.current_action >= self.actions.len() as i32 {
-            return Ok(false);
-        }
-        let index = self.current_action as usize;
-        self.actions[index].has_next(mascot, env, rng)
+        Ok(false)
     }
 
     fn complex_tick(
@@ -116,8 +67,9 @@ impl Complex {
         env: &dyn EnvironmentView,
         rng: &mut dyn Rng,
     ) -> Result<(), ActionError> {
-        let index = self.current_action as usize;
-        let action = &mut self.actions[index];
+        let Some(action) = self.actions.get_mut(self.current_action) else {
+            return Ok(());
+        };
         if action.has_next(mascot, env, rng)? {
             action.next(mascot, env, rng)?;
         }
@@ -130,9 +82,8 @@ impl Complex {
         env: &dyn EnvironmentView,
         rng: &mut dyn Rng,
     ) -> Result<bool, ActionError> {
-        if self.current_action < self.actions.len() as i32 && self.current_action >= 0 {
-            let index = self.current_action as usize;
-            self.actions[index].is_draggable(mascot, env, rng)
+        if let Some(action) = self.actions.get_mut(self.current_action) {
+            action.is_draggable(mascot, env, rng)
         } else {
             Ok(true)
         }
@@ -146,7 +97,9 @@ impl Action for Complex {
         env: &dyn EnvironmentView,
         rng: &mut dyn Rng,
     ) -> Result<(), ActionError> {
-        self.complex_init(mascot, env, rng)
+        self.base.init(mascot);
+        self.start_child(0, mascot, env, rng)?;
+        Ok(())
     }
 
     fn has_next(
@@ -155,7 +108,16 @@ impl Action for Complex {
         env: &dyn EnvironmentView,
         rng: &mut dyn Rng,
     ) -> Result<bool, ActionError> {
-        self.sequence_has_next(mascot, env, rng)
+        if self.current_action >= self.actions.len() || !self.base.base_has_next(mascot, env)? {
+            return Ok(false);
+        }
+        if self.actions[self.current_action].has_next(mascot, env, rng)? {
+            return Ok(true);
+        }
+        if self.is_sequence {
+            return self.start_child(self.current_action + 1, mascot, env, rng);
+        }
+        Ok(false)
     }
 
     fn next(

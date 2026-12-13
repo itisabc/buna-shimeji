@@ -765,6 +765,46 @@ fn mascot_context_resolves_snapshot_vars_and_delegates_non_env_paths() {
 }
 
 #[test]
+fn immediate_self_transition_fails_instead_of_recursing_forever() {
+    let env = MockEnv::new();
+    let log = new_log();
+    let mut factory = MockFactory::new(&log).with_script(
+        "Walk",
+        ActionScript {
+            has_next_true_times: 0,
+            ..Default::default()
+        },
+    );
+    let mut mascot = mascot_at((500, 500));
+    let t = table(vec![single("Walk", 1)]);
+    let mut rng = shimeji::mascot::rng::JavaRandom::new(1);
+    let runner = t
+        .build_behavior_direct("Walk", &mut factory, &mascot)
+        .unwrap();
+    assert!(mascot
+        .set_behavior(Some(runner), &env, &t, &mut factory, &mut rng)
+        .is_err());
+}
+
+#[test]
+fn direction_change_flips_the_current_pose_without_waiting_for_another_pose() {
+    let mut m = mascot_at((100, 100));
+    m.set_image(Some(state("x.png", (3, 6), 16, 8)));
+    m.clear_needs_repaint();
+    m.set_look_right(true);
+    assert!(m.needs_repaint());
+    assert_eq!(m.image_anchor(), Some((13, 6)));
+    m.clear_needs_repaint();
+    m.set_look_right(true);
+    assert!(!m.needs_repaint());
+    m.set_look_right(false);
+    assert_eq!(m.image_anchor(), Some((3, 6)));
+    m.set_image(None);
+    m.set_look_right(true);
+    assert_eq!(m.get_bounds().unwrap().left, 87);
+}
+
+#[test]
 fn eval_snapshot_reflects_mascot_state() {
     let mut m = mascot_at((11, 22));
     assert_eq!(m.image_set_name(), "TestSet");

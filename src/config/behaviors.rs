@@ -203,16 +203,23 @@ fn parse_next_list_children<'doc, 'input>(
                     [] => None,
                     [source] => Some(Variable::parse(source)),
                     sources => {
-                        let joined = sources
-                            .iter()
-                            .map(|source| format!("({source})"))
-                            .collect::<Vec<_>>()
-                            .join(" && ");
+                        let mut allow_value_reset = false;
+                        let mut parts = Vec::new();
+                        for source in sources {
+                            match Variable::parse(source) {
+                                Variable::Script {
+                                    source,
+                                    allow_value_reset: reset,
+                                } => {
+                                    allow_value_reset |= reset;
+                                    parts.push(format!("({source})"));
+                                }
+                                Variable::Constant(_) => parts.push(format!("({source})")),
+                            }
+                        }
                         Some(Variable::Script {
-                            source: joined,
-                            allow_value_reset: sources
-                                .iter()
-                                .any(|source| source.starts_with("#{")),
+                            source: parts.join(" && "),
+                            allow_value_reset,
                         })
                     }
                 };

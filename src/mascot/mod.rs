@@ -404,6 +404,7 @@ pub struct Mascot {
     anchor: (i32, i32),
     look_right: bool,
     time: i32,
+    action_starts: usize,
     animating: bool,
     paused: bool,
     dragging: bool,
@@ -442,6 +443,7 @@ impl Mascot {
             anchor,
             look_right: false,
             time: 0,
+            action_starts: 0,
             animating: true,
             paused: false,
             dragging: false,
@@ -470,6 +472,7 @@ impl Mascot {
         factory: &mut dyn BehaviorFactory,
         rng: &mut dyn Rng,
     ) {
+        self.action_starts = 0;
         if !self.is_animating() {
             return;
         }
@@ -575,11 +578,6 @@ impl Mascot {
 
     pub fn look_right(&self) -> bool {
         self.look_right
-    }
-
-    /// Java setLookRight L886-887。
-    pub fn set_look_right(&mut self, look_right: bool) {
-        self.look_right = look_right;
     }
 
     /// 生成からの tick 数（Java getTime L941-943）。

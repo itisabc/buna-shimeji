@@ -45,6 +45,186 @@ use shimeji::mascot::env::{AreaSlot, AreaState, CursorState};
 use shimeji::mascot::{AffordanceScanEntry, EnvironmentView, ImageState, Mascot, Rect, Rng};
 use shimeji::render::imageset::{Frame, ImageSet};
 
+#[test]
+fn looping_action_stops_when_no_child_can_run() {
+    let env = SynthEnv::new();
+    let mut rng = FakeRng::repeated(0.5, 16);
+    let mut mascot = mascot_at((1000, 500));
+    let children = vec![SequenceChild::Inline(Box::new(ActionDef::Animate {
+        attrs: attrs(&[("Condition", "false")]),
+        border: None,
+        animations: vec![],
+    }))];
+    let cfg = actions_config(vec![
+        (
+            "Seq",
+            ActionDef::Sequence {
+                attrs: VarMap::new(),
+                border: None,
+                animations: vec![],
+                is_loop: true,
+                children: children.clone(),
+            },
+        ),
+        (
+            "Sel",
+            ActionDef::Select {
+                attrs: VarMap::new(),
+                border: None,
+                animations: vec![],
+                is_loop: true,
+                children,
+            },
+        ),
+    ]);
+    for name in ["Seq", "Sel"] {
+        let mut action = build_action(&cfg, name, &VarMap::new(), 1.0).unwrap();
+        action.init(&mut mascot, &env, &mut rng).unwrap();
+        assert!(!action.has_next(&mut mascot, &env, &mut rng).unwrap());
+    }
+}
+
+#[test]
+fn looping_child_can_succeed_on_a_second_random_draw_without_moving() {
+    let env = SynthEnv::new();
+    *env.draws.borrow_mut() = vec![0.1, 0.9];
+    let cfg = actions_config(vec![(
+        "Loop",
+        ActionDef::Sequence {
+            attrs: VarMap::new(),
+            border: None,
+            animations: vec![],
+            is_loop: true,
+            children: vec![SequenceChild::Inline(Box::new(ActionDef::Stay {
+                attrs: attrs(&[("Condition", "${Math.random() < 0.5}")]),
+                border: None,
+                animations: vec![anim(None, false, vec![pose("x.png", (0, 0), (0, 0), 5)])],
+            }))],
+        },
+    )]);
+    let mut action = build_action(&cfg, "Loop", &VarMap::new(), 1.0).unwrap();
+    let mut rng = FakeRng::repeated(0.5, 1);
+    let mut m = mascot_at((100, 500));
+    action.init(&mut m, &env, &mut rng).unwrap();
+    assert!(action.has_next(&mut m, &env, &mut rng).unwrap());
+    assert!(env.draws.borrow().is_empty());
+}
+
+#[test]
+fn nested_children_and_immediate_behavior_reselection_share_the_tick_limit() {
+    let offset = ActionDef::Embedded {
+        class: "com.group_finity.mascot.action.Offset".into(),
+        attrs: attrs(&[("X", "1")]),
+        border: None,
+        animations: vec![],
+    };
+    let seq = |child, count| ActionDef::Sequence {
+        attrs: VarMap::new(),
+        border: None,
+        animations: vec![],
+        is_loop: false,
+        children: vec![SequenceChild::Inline(Box::new(child)); count],
+    };
+    let cfg = actions_config(vec![("Walk", seq(seq(offset, 10), 10))]);
+    let mut factory = FnFactory::constant(move || build_action(&cfg, "Walk", &VarMap::new(), 1.0));
+    let table = single_table("Walk", 1);
+    let mut rng = shimeji::mascot::rng::JavaRandom::new(1);
+    let mut m = mascot_at((0, 500));
+    let runner = table
+        .build_behavior_direct("Walk", &mut factory, &m)
+        .unwrap();
+    assert!(m
+        .set_behavior(
+            Some(runner),
+            &SynthEnv::new(),
+            &table,
+            &mut factory,
+            &mut rng
+        )
+        .is_err());
+    // Offset の初期化ごとに X が 1 増える。遷移をまたいで上限が効くこと。
+    assert!(
+        (100..=4096).contains(&m.anchor().0),
+        "offsets={}",
+        m.anchor().0
+    );
+}
+
+#[test]
+fn looping_sequence_can_reach_a_condition_after_an_instant_offset() {
+    let seq = ActionDef::Sequence {
+        border: None,
+        attrs: VarMap::new(),
+        is_loop: true,
+        animations: vec![],
+        children: vec![
+            SequenceChild::Inline(Box::new(ActionDef::Embedded {
+                class: "com.group_finity.mascot.action.Offset".into(),
+                attrs: attrs(&[("X", "1")]),
+                border: None,
+                animations: vec![],
+            })),
+            SequenceChild::Inline(Box::new(ActionDef::Stay {
+                attrs: attrs(&[("Condition", "#{mascot.anchor.x >= 102}")]),
+                border: None,
+                animations: vec![anim(None, false, vec![pose("x.png", (0, 0), (0, 0), 5)])],
+            })),
+        ],
+    };
+    let mut action = build_action(
+        &actions_config(vec![("Loop", seq)]),
+        "Loop",
+        &VarMap::new(),
+        1.0,
+    )
+    .unwrap();
+    let mut m = mascot_at((100, 500));
+    let env = SynthEnv::new();
+    let mut rng = FakeRng::repeated(0.5, 16);
+    action.init(&mut m, &env, &mut rng).unwrap();
+    assert_eq!(m.anchor(), (102, 500));
+    assert!(action.has_next(&mut m, &env, &mut rng).unwrap());
+}
+
+#[test]
+fn nested_instant_loops_propagate_exhaustion_instead_of_restarting_the_inner_loop() {
+    let looping = |child| ActionDef::Sequence {
+        attrs: VarMap::new(),
+        border: None,
+        animations: vec![],
+        is_loop: true,
+        children: vec![SequenceChild::Inline(Box::new(child))],
+    };
+    let offset = ActionDef::Embedded {
+        class: "com.group_finity.mascot.action.Offset".into(),
+        attrs: attrs(&[("X", "1")]),
+        border: None,
+        animations: vec![],
+    };
+    let cfg = actions_config(vec![("Outer", looping(looping(offset)))]);
+    let mut action = build_action(&cfg, "Outer", &VarMap::new(), 1.0).unwrap();
+    let mut rng = FakeRng::repeated(0.5, 16);
+    assert!(action
+        .init(&mut mascot_at((100, 500)), &SynthEnv::new(), &mut rng)
+        .is_err());
+}
+
+#[test]
+fn cyclic_action_references_fail_without_overflowing() {
+    let sequence = |target: &str| ActionDef::Sequence {
+        attrs: VarMap::new(),
+        border: None,
+        animations: vec![],
+        is_loop: false,
+        children: vec![SequenceChild::Ref {
+            name: target.into(),
+            attrs: VarMap::new(),
+        }],
+    };
+    let cfg = actions_config(vec![("A", sequence("B")), ("B", sequence("A"))]);
+    assert!(build_action(&cfg, "A", &VarMap::new(), 1.0).is_err());
+}
+
 // =====================================================================
 // 合成モニタ状態の test-double
 // =====================================================================
@@ -93,6 +273,7 @@ impl EvalContext for ProbeCtx {
 /// 単一モニタ構成: work area = (0,0,1920,1040)（床 bottom 1040）/
 /// active window = (300,200,900,800)（work area と交差 → activeIE gating 無効）。
 struct SynthEnv {
+    draws: RefCell<Vec<f64>>,
     multiscreen: bool,
     work_area: RefCell<AreaState>,
     cursor: CursorState,
@@ -119,6 +300,7 @@ struct SynthEnv {
 impl SynthEnv {
     fn new() -> SynthEnv {
         SynthEnv {
+            draws: RefCell::new(Vec::new()),
             multiscreen: false,
             work_area: RefCell::new(area(0, 0, 1920, 1040, 0)),
             cursor: CursorState {
@@ -163,6 +345,10 @@ impl SynthEnv {
 }
 
 impl EnvironmentView for SynthEnv {
+    fn random_unit(&self) -> f64 {
+        self.draws.borrow_mut().pop().unwrap_or(0.5)
+    }
+
     // ---- 既存 4 メソッド（#6・シグネチャ不変契約） ----
     fn work_area(&self) -> Rect {
         let a = self.work_area.borrow();
