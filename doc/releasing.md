@@ -5,7 +5,7 @@
 ## 1. 配布物（zip）の構成
 
 ```
-buna-shimeji-v0.1.4-win64/
+buna-shimeji-v0.1.5-win64/
 ├─ shimeji.exe
 ├─ conf/
 │   ├─ actions.xml
@@ -26,7 +26,7 @@ buna-shimeji-v0.1.4-win64/
 ポイント:
 
 - `shimeji.exe` と **同じフォルダ**に `conf/` と `img/` が必要です（欠けると起動時エラーになります）。
-- Arm64 版のフォルダ名は `buna-shimeji-v0.1.4-win-arm64/` です。内部構成・設定・画像は x64 版と共通です。
+- Arm64 版のフォルダ名は `buna-shimeji-v0.1.5-win-arm64/` です。内部構成・設定・画像は x64 版と共通です。
 - `conf/settings.toml` は、リポジトリの **`conf/settings.default.toml`**（デフォルト設定 + 記入例コメント）をリネームして同封します。
 - `settings.toml` は**ユーザー固有の設定**（言語・トグル・対象ウィンドウの whitelist など）を含むため、**開発環境のものを混ぜない**こと。zip 内に `settings.default.toml` を残さないこと。
 - パッケージには上記の公式資産だけをコピーします。手元で追加した画像セットや設定のバックアップは配布しません。
@@ -82,8 +82,8 @@ Windows 用デスクトップマスコット「しめじ」の Rust 実装です
 
 ## ダウンロード
 
-- Intel / AMD の Windows: `buna-shimeji-v0.1.4-win64.zip`
-- Arm64 の Windows: `buna-shimeji-v0.1.4-win-arm64.zip`
+- Intel / AMD の Windows: `buna-shimeji-v0.1.5-win64.zip`
+- Arm64 の Windows: `buna-shimeji-v0.1.5-win-arm64.zip`
 
 ## 使い方
 

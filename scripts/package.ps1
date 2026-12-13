@@ -10,7 +10,7 @@
     zip に加えて SHA256 を <zip>.sha256.txt（標準チェックサム形式）として出力する。
 
 .PARAMETER Version
-    Cargo パッケージの想定バージョン（例: 0.1.4）。指定してもバージョンは上書きせず、一致しなければ失敗する。
+    Cargo パッケージの想定バージョン（例: 0.1.5）。指定してもバージョンは上書きせず、一致しなければ失敗する。
 
 .PARAMETER SkipBuild
     指定時は Cargo のターゲットディレクトリにあるビルド済み exe を使う。版リソースは必須。
@@ -24,7 +24,7 @@
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture x64
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture arm64 -SkipBuild -Version 0.1.4
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Architecture arm64 -SkipBuild -Version 0.1.5
 #>
 [CmdletBinding()]
 param(
