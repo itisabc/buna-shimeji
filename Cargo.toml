@@ -1,6 +1,6 @@
 [package]
 name = "shimeji"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 license = "BSD-3-Clause"
 description = "Shimeji desktop mascot reimplementation in Rust (tao + windows-rs)"

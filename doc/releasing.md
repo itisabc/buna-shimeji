@@ -5,7 +5,7 @@
 ## 1. 配布物（zip）の構成
 
 ```
-buna-shimeji-v0.1.6-win64/
+buna-shimeji-v0.1.7-win64/
 ├─ shimeji.exe
 ├─ conf/
 │   ├─ actions.xml
@@ -77,7 +77,7 @@ Windows 用デスクトップマスコット「しめじ」の Rust 実装です
 
 ## ダウンロード
 
-- `buna-shimeji-v0.1.6-win64.zip`
+- `buna-shimeji-v0.1.7-win64.zip`
 
 ## 使い方
 

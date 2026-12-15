@@ -10,7 +10,7 @@
     zip に加えて SHA256 を <zip>.sha256.txt（標準チェックサム形式）として出力する。
 
 .PARAMETER Version
-    Cargo パッケージの想定バージョン（例: 0.1.6）。指定してもバージョンは上書きせず、一致しなければ失敗する。
+    Cargo パッケージの想定バージョン（例: 0.1.7）。指定してもバージョンは上書きせず、一致しなければ失敗する。
 
 .PARAMETER SkipBuild
     ターゲット指定なしでビルドした release\shimeji.exe を使う。版リソースは必須。
@@ -21,7 +21,7 @@
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -SkipBuild -Version 0.1.6
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -SkipBuild -Version 0.1.7
 #>
 [CmdletBinding()]
 param(
